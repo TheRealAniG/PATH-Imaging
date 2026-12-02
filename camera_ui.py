@@ -185,7 +185,7 @@ def change_led(widget, name):  # Its box was ticked or one of its numbers change
     try:
         pwm.set(name, led["frequency"].get_value(), led["duty"].get_value(), led["on"].get_active())
         led_note.set_text("")
-    except OSError as error:  # Not allowed to write, or a frequency the chip cannot make
+    except OSError as error:  # Not allowed to write, or the kernel refused the values
         led_note.set_text(f"{name}: {error}")
 
 

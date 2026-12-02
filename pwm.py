@@ -23,7 +23,7 @@ OVERLAY = "dtoverlay=pwm-2chan,pin=12,func=4,pin2=13,func2=4"
 CHANNELS = {"LED 1": 0, "LED 2": 1}  # By name: the PWM0 channel. The order the UI shows them
 FREQUENCY_HZ = 250  # At start
 DUTY_PERCENT = 50  # At start, once switched on
-FREQUENCY_RANGE = (1, 100000)  # Lowest, highest the UI offers, Hz
+FREQUENCY_RANGE = (100, 1000)  # Lowest, highest, Hz. The duty cycle: 0 to 100 %
 PERMISSION_WAIT = 2  # Seconds: a new channel's files are root's until udev hands them to the gpio group
 
 _opened = {}  # By channel name: its folder /sys/class/pwm/pwmchipN/pwmM, once set() has used it
@@ -73,7 +73,12 @@ def _open(name):
 
 def set(name, frequency, duty, on):
     """Drive one LED: frequency in Hz, duty in percent of the time on. Off holds the line low.
-    Raises OSError with the reason if the kernel refuses, e.g. a frequency the chip cannot make."""
+    Raises ValueError outside FREQUENCY_RANGE or 0 to 100 %, OSError with the reason if the kernel refuses."""
+    low, high = FREQUENCY_RANGE
+    if not low <= frequency <= high:
+        raise ValueError(f"frequency {frequency:g} Hz is outside {low} to {high} Hz")
+    if not 0 <= duty <= 100:
+        raise ValueError(f"duty cycle {duty:g} % is outside 0 to 100 %")
     folder = _open(name)
     period = round(1e9 / frequency)  # The kernel counts in nanoseconds
     if on:
@@ -112,5 +117,7 @@ if __name__ == "__main__":
             time.sleep(1)
     except KeyboardInterrupt:
         pass
+    except ValueError as error:
+        sys.exit(str(error))
     finally:
         close()
