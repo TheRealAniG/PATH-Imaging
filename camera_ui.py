@@ -1,5 +1,5 @@
 """Both cameras live in one window: size, frame rate, exposure and gain per camera, the measured frame rate, Capture
-and Record. For BOTH cameras: what differs comes from cameras/tevs.py and cameras/imx412.py through CAMERAS[name].
+and Record. Below the cameras, the two LEDs: on/off, PWM frequency and duty cycle each (pwm.py, Pi only). For BOTH cameras: what differs comes from cameras/tevs.py and cameras/imx412.py through CAMERAS[name].
 This file is the window; dual_stream.py runs the cameras and recording.py writes the recordings.
 
 Capture saves each camera's latest frame under ~/Desktop/PATH-captures/<sensor>/<time>/ as .png and .raw. The .png is
@@ -12,6 +12,9 @@ come. Where there is no GPU (the Pi) every frame is first stored raw and compres
 after Stop: the status line counts the frames still waiting, and closing the window waits for them. An .mp4 of the
 live view, to watch, is made beside the recording right after Stop (see recording.py). The status line also counts
 the frames lost, and recording stops by itself when the disk is nearly full.
+
+The LEDs start off and go off when the window closes. Their frequency and duty cycle are not saved with a capture or
+a recording.
 
 Picking a size or frame rate restarts that camera. Close the window or press Ctrl+C to stop.
 Run: uv run python camera_ui.py   (Jetson: .venv/bin/python camera_ui.py)
@@ -30,6 +33,7 @@ from gi.repository import GLib, Gtk
 
 from cameras import CAMERAS, shared
 import dual_stream
+import pwm
 import recording
 
 CAPTURES = Path.home() / "Desktop" / "PATH-captures"
@@ -42,12 +46,15 @@ if shared.IS_JETSON:
 
 cams = {}  # By camera name: the cameras that are streaming, each the cam that dual_stream.start() returned
 columns = {}  # By camera name: its widgets, see add_column()
+leds = {}  # By LED name: its widgets, see add_led()
 making = {}  # After Record stops, until its frames are compressed and its .mp4s made: see stop_recording()
 
 window = Gtk.Window(title="PATH Imaging cameras")
 window.set_default_size(1400, 640)
 page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
 row = Gtk.Box(spacing=12, homogeneous=True)  # One column per camera, see add_column()
+led_row = Gtk.Box(spacing=6)  # Under the cameras: see add_led()
+led_note = Gtk.Label()  # At its end: why the LEDs cannot be driven, or what the last change failed with
 bar = Gtk.Box(spacing=12)  # Along the bottom
 capture_button = Gtk.Button(label="Capture")
 record_button = Gtk.ToggleButton(label="Record")
@@ -56,6 +63,7 @@ bar.pack_start(capture_button, False, False, 0)
 bar.pack_start(record_button, False, False, 0)
 bar.pack_start(status, False, False, 0)
 page.pack_start(row, True, True, 0)
+page.pack_start(led_row, False, False, 0)
 page.pack_start(bar, False, False, 0)
 window.add(page)
 
@@ -149,6 +157,36 @@ def restart(name):
     dual_stream.set_gain(cam, column["gain"].get_value())
     dual_stream.play(cam)  # Only once the video widget is inside the window
     cams[name] = cam
+
+
+def add_led(name):
+    """One LED's part of the LED row: on/off, PWM frequency, duty cycle. It starts off."""
+    on = Gtk.CheckButton(label=name)
+    low, high = pwm.FREQUENCY_RANGE
+    frequency = Gtk.SpinButton.new_with_range(low, high, 10)
+    frequency.set_value(pwm.FREQUENCY_HZ)
+    duty = Gtk.SpinButton.new_with_range(0, 100, 1)
+    duty.set_digits(1)  # Typed in, tenths of a percent are kept
+    duty.set_value(pwm.DUTY_PERCENT)
+    for widget in [on, Gtk.Label(label="Frequency Hz"), frequency, Gtk.Label(label="Duty %"), duty]:
+        led_row.pack_start(widget, False, False, 0)
+        widget.set_sensitive(pwm.unavailable() is None)
+    duty.set_margin_end(18)  # A gap before the next LED
+    leds[name] = {"on": on, "frequency": frequency, "duty": duty}
+    on.connect("toggled", change_led, name)  # GTK then calls change_led(on, name)
+    frequency.connect("value-changed", change_led, name)
+    duty.connect("value-changed", change_led, name)
+    if pwm.unavailable() is None:
+        change_led(on, name)  # Off for real: a run that was killed leaves its LED on
+
+
+def change_led(widget, name):  # Its box was ticked or one of its numbers changed: send all three
+    led = leds[name]
+    try:
+        pwm.set(name, led["frequency"].get_value(), led["duty"].get_value(), led["on"].get_active())
+        led_note.set_text("")
+    except OSError as error:  # Not allowed to write, or a frequency the chip cannot make
+        led_note.set_text(f"{name}: {error}")
 
 
 def change_exposure(exposure, name):  # Nothing to do for a camera that was not found
@@ -361,6 +399,10 @@ for unfinished in recording.unfinished(CAPTURES):  # Recordings whose frames an 
         print(f"finishing {unfinished} in the background")
 for camera_name in CAMERAS:
     add_column(camera_name)
+for led_name in pwm.CHANNELS:
+    add_led(led_name)
+led_row.pack_start(led_note, False, False, 0)
+led_note.set_text(pwm.unavailable() or "")
 capture_button.connect("clicked", capture)
 record_button.connect("toggled", toggle_record)
 reason = recording.unavailable()  # None if this machine can record
@@ -376,5 +418,6 @@ Gtk.main()
 stop_recording()  # Before the cameras close, so both recordings end at the same moment
 for cam in cams.values():
     dual_stream.close(cam)
+pwm.close()  # LEDs off, after the last recorded frame
 signal.signal(signal.SIGINT, signal.default_int_handler)  # The window is gone: Ctrl+C is Python's again
 recording.wait_until_compressed()  # Without a GPU frames may still wait: stays until they are in, or Ctrl+C

@@ -7,6 +7,7 @@ and the Vision Components IMX412C (colour, CAM/DISP 1).
 | | |
 |---|---|
 | `camera_ui.py`, `dual_stream.py` | Live window for both cameras with size, frame rate, exposure, gain, capture and record |
+| `pwm.py` | The two LED drivers' PWM lines (Pi only): on/off, frequency and duty cycle each, set from the LED row in `camera_ui.py` |
 | `recording.py` | Lossless RAW10 video (`.j2ks`, JPEG 2000): records on the Jetson's GPU or, on the Pi, on the CPU (OpenJPH); reads recordings back; makes an `.mp4` to watch |
 | `cameras/` | Capture code. The file name says which camera it is for: `imx412.py` IMX412C only (with our `Camera` class), `tevs.py` TEVS only, `shared*.py` both. See `cameras/__init__.py` |
 | `scripts/capture_raw10.py` | Grab N IMX412C frames, save the last one (`.npy` + `.json`, `--png` preview) |
@@ -59,6 +60,23 @@ uv run python scripts/capture_raw10.py --png      # one IMX412C RAW10 frame from
 ```
 
 Quit with Ctrl+C, not Ctrl+Z: a paused run keeps the camera busy.
+
+## LEDs
+
+The row under the cameras in `camera_ui.py` drives the two LED drivers' PWM inputs from the Pi's hardware PWM: a tick
+box, the frequency (250 Hz at start) and the duty cycle for each. The LEDs start off and go off when the window closes.
+
+| | GPIO | Header pin |
+|---|---|---|
+| LED 1 | 12 | 32 |
+| LED 2 | 13 | 33 |
+
+Once: add `dtoverlay=pwm-2chan,pin=12,func=4,pin2=13,func2=4` at the end of `/boot/firmware/config.txt`, run
+`sudo usermod -aG gpio $USER`, and reboot. Until then the row is greyed out and says what is missing.
+`uv run python pwm.py 250 50` runs both LEDs without the window.
+
+Set each camera's exposure to a whole number of PWM periods (at 250 Hz: a multiple of 4000 µs), so every row of every
+frame sees the same share of on-time. Otherwise the picture shows bands or flickers.
 
 ## Record
 
