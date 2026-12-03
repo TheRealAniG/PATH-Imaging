@@ -1,6 +1,6 @@
 """Stream both cameras for 60 s, each in its own window (Ctrl+C stops early), then save each camera's last frame as
 <name>_raw10.npy (10-bit values) and <name>.png. camera_ui.py runs the cameras with the same functions:
-cam = start(...), video_widget(cam), play(cam), set_exposure(cam, us), set_gain(cam, gain),
+cam = start(...), video_widget(cam), play(cam), set_exposure(cam, us), set_gain(cam, gain), set_rotation(cam, degrees),
 measured_fps(cam), close(cam).
 
 Everything here is for BOTH cameras. What differs is in cameras/tevs.py ("fl") and cameras/imx412.py ("color"),
@@ -56,7 +56,7 @@ def start(name, width, height, fps, sink="autovideosink sync=false", exposure=No
     size = f"width={shown_width},height={shown_height}"
     caps = f"video/x-raw,format={camera.PREVIEW_FORMAT},{size},framerate={DISPLAY_FPS}/1"
     source = f"appsrc name=src is-live=true format=time do-timestamp=true caps={caps}"
-    pipeline = Gst.parse_launch(f"{source} ! videoconvert ! {sink}")
+    pipeline = Gst.parse_launch(f"{source} ! videoconvert ! videoflip name=flip ! {sink}")  # flip: see set_rotation()
 
     line = f"{name}: {entity} on {media} -> {video}, {width}x{height} {camera.PIXEL_FORMAT}"
     full_width, full_height, stride = fmt
@@ -71,6 +71,7 @@ def start(name, width, height, fps, sink="autovideosink sync=false", exposure=No
         "fps": fps,
         "exposure": exposure,  # As last set, see set_exposure()
         "gain": None,  # Not known until set_gain()
+        "rotation": 0,  # Degrees clockwise the view is turned, see set_rotation()
         "subdev": subdev,  # Exposure and gain are set on it
         "cap": cap,  # The open capture: run() takes the frames from it
         "fmt": fmt,  # (width, height, bytes per line) of the driver's frame
@@ -140,6 +141,14 @@ def set_gain(cam, gain):  # In the camera's GAIN_RANGE unit, applied live
     controls = {control: value}  # A dict, because the control's name differs between the drivers
     shared.set_controls(cam["subdev"], **controls)
     cam["gain"] = round(gain, 1)
+
+
+def set_rotation(cam, degrees):
+    """Turn the view 0, 90, 180 or 270 degrees clockwise, live. Only the view: the frames that Capture and Record
+    save, and the .mp4, stay as the sensor delivers them."""
+    flip = cam["pipeline"].get_by_name("flip")
+    flip.set_property("video-direction", degrees // 90)  # GStreamer numbers them 0 = as it is, 1 = 90, 2 = 180, 3 = 270
+    cam["rotation"] = degrees
 
 
 def measured_fps(cam):  # Frames per second since the last call (the first time: since play())

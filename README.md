@@ -61,6 +61,9 @@ uv run python scripts/capture_raw10.py --png      # one IMX412C RAW10 frame from
 
 Quit with Ctrl+C, not Ctrl+Z: a paused run keeps the camera busy.
 
+Click a camera's video to turn its view 90° clockwise (again for 180°, 270°, back to 0°). Only the view turns:
+captures, recordings and the `.mp4` stay as the sensor delivers them.
+
 ## LEDs
 
 The row under the cameras in `camera_ui.py` drives the two LED drivers' PWM inputs from the Pi's hardware PWM: a tick

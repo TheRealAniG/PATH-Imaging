@@ -16,6 +16,9 @@ the frames lost, and recording stops by itself when the disk is nearly full.
 The LEDs start off and go off when the window closes. Their frequency and duty cycle are not saved with a capture or
 a recording.
 
+A click on a camera's video turns its view 90 degrees clockwise. Only the view: what Capture and Record save, and the
+.mp4, stay as the sensor delivers them. A recording's header notes the turn as view_rotation.
+
 Picking a size or frame rate restarts that camera. Close the window or press Ctrl+C to stop.
 Run: uv run python camera_ui.py   (Jetson: .venv/bin/python camera_ui.py)
 """
@@ -75,6 +78,10 @@ def add_column(name):
     title = Gtk.Label()
     title.set_markup(f"<b>{camera.TITLE}</b>")
     slot = Gtk.Box()  # restart() puts the live video here, or "Camera not found"
+    clicks = Gtk.EventBox()  # Around the video, to hear the clicks on it: see rotate()
+    clicks.add(slot)
+    clicks.set_above_child(True)  # Otherwise the video takes the clicks itself
+    clicks.set_tooltip_text("Click to turn the view 90° clockwise")
     sizes = Gtk.ComboBoxText()
     for size in camera.MODES:
         sizes.append(size, size.replace("x", " x "))
@@ -92,14 +99,16 @@ def add_column(name):
         controls.pack_start(widget, False, False, 0)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     box.pack_start(title, False, False, 0)
-    box.pack_start(slot, True, True, 0)  # The video gets the spare room
+    box.pack_start(clicks, True, True, 0)  # The video gets the spare room
     box.pack_start(controls, False, False, 0)
     box.pack_start(info, False, False, 0)  # On its own line: beside the controls the window got wider than the screen
     row.pack_start(box, True, True, 0)  # Before the camera starts: outside the window the video opens one of its own
 
-    columns[name] = {"sizes": sizes, "rates": rates, "slot": slot, "info": info, "exposure": exposure, "gain": gain}
+    columns[name] = {"sizes": sizes, "rates": rates, "slot": slot, "info": info, "exposure": exposure, "gain": gain,
+                     "rotation": 0}  # Degrees clockwise the view is turned: kept here so a restart keeps it
     sizes.connect("changed", pick_size, name)  # GTK then calls pick_size(sizes, name)
     rates.connect("changed", pick_rate, name)
+    clicks.connect("button-press-event", rotate, name)
     exposure.connect("value-changed", change_exposure, name)
     gain.connect("value-changed", change_gain, name)
     width, height, fps = camera.START
@@ -155,6 +164,7 @@ def restart(name):
     slot.pack_start(dual_stream.video_widget(cam), True, True, 0)
     slot.show_all()
     dual_stream.set_gain(cam, column["gain"].get_value())
+    dual_stream.set_rotation(cam, column["rotation"])
     dual_stream.play(cam)  # Only once the video widget is inside the window
     cams[name] = cam
 
@@ -187,6 +197,13 @@ def change_led(widget, name):  # Its box was ticked or one of its numbers change
         led_note.set_text("")
     except OSError as error:  # Not allowed to write, or the kernel refused the values
         led_note.set_text(f"{name}: {error}")
+
+
+def rotate(clicks, event, name):  # The video was clicked: a quarter turn clockwise, and after 270 degrees back to 0
+    column = columns[name]
+    column["rotation"] = (column["rotation"] + 90) % 360
+    if name in cams:
+        dual_stream.set_rotation(cams[name], column["rotation"])
 
 
 def change_exposure(exposure, name):  # Nothing to do for a camera that was not found
@@ -261,6 +278,7 @@ def start_recording():
             "frame_rate": str(cam["fps"]),
             "exposure_us": cam["exposure"],
             "gain": gain_text(cam),
+            "view_rotation": cam["rotation"],  # At the start. The frames are not turned
         }
         path = file_path(cam, stamp) + recording.SUFFIX
         made[name] = recording.Recorder(path, name, cam["height"], cam["width"], header, mono=camera.MONO)
@@ -377,7 +395,10 @@ def update_info():  # Once a second: the measured frame rates, and the recording
         width = cam["width"]
         height = cam["height"]
         fps = dual_stream.measured_fps(cam)
-        columns[name]["info"].set_text(f"{width} x {height}  ·  RAW10  ·  {fps:.1f} fps")
+        text = f"{width} x {height}  ·  RAW10  ·  {fps:.1f} fps"
+        if cam["rotation"]:
+            text += f"  ·  view turned {cam['rotation']}°"
+        columns[name]["info"].set_text(text)
     recorders = active_recorders()
     if recorders:
         seconds = time.time() - recorders[0].started
