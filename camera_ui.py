@@ -19,6 +19,9 @@ a recording.
 A click on a camera's video turns its view 90 degrees clockwise. Only the view: what Capture and Record save, and the
 .mp4, stay as the sensor delivers them. A recording's header notes the turn as view_rotation.
 
+Aligned view opens a second window: the FL picture laid over the colour one, half see-through, and six sliders that
+move it (align.py). Also only a view, not turned by the clicks above, and the sliders start over at every run.
+
 Picking a size or frame rate restarts that camera. Close the window or press Ctrl+C to stop.
 Run: uv run python camera_ui.py   (Jetson: .venv/bin/python camera_ui.py)
 """
@@ -32,9 +35,10 @@ import time
 import cv2
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk
+from gi.repository import GLib, Gst, Gtk
 
-from cameras import CAMERAS, shared
+import align
+from cameras import CAMERAS, imx412, shared, tevs
 import dual_stream
 import pwm
 import recording
@@ -50,6 +54,7 @@ if shared.IS_JETSON:
 cams = {}  # By camera name: the cameras that are streaming, each the cam that dual_stream.start() returned
 columns = {}  # By camera name: its widgets, see add_column()
 leds = {}  # By LED name: its widgets, see add_led()
+aligned = {}  # The aligned view's parts, see add_aligned()
 making = {}  # After Record stops, until its frames are compressed and its .mp4s made: see stop_recording()
 
 window = Gtk.Window(title="PATH Imaging cameras")
@@ -61,9 +66,11 @@ led_note = Gtk.Label()  # At its end: why the LEDs cannot be driven, or what the
 bar = Gtk.Box(spacing=12)  # Along the bottom
 capture_button = Gtk.Button(label="Capture")
 record_button = Gtk.ToggleButton(label="Record")
+align_button = Gtk.ToggleButton(label="Aligned view")
 status = Gtk.Label()
 bar.pack_start(capture_button, False, False, 0)
 bar.pack_start(record_button, False, False, 0)
+bar.pack_start(align_button, False, False, 0)
 bar.pack_start(status, False, False, 0)
 page.pack_start(row, True, True, 0)
 page.pack_start(led_row, False, False, 0)
@@ -197,6 +204,79 @@ def change_led(widget, name):  # Its box was ticked or one of its numbers change
         led_note.set_text("")
     except OSError as error:  # Not allowed to write, or the kernel refused the values
         led_note.set_text(f"{name}: {error}")
+
+
+def add_aligned():
+    """The aligned view's own window, hidden until its button is pressed: the overlay, a note, the six sliders, Reset."""
+    view = dual_stream.start_pictures()
+    note = Gtk.Label(xalign=0)
+    grid = Gtk.Grid(column_spacing=12)
+    sliders = {}  # By slider name
+    for line, name in enumerate(align.SLIDERS):
+        label, low, high, step, start = align.SLIDERS[name]
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)  # Arrow keys move it one step
+        slider.set_value(start)
+        slider.set_value_pos(Gtk.PositionType.RIGHT)
+        slider.set_hexpand(True)
+        grid.attach(Gtk.Label(label=label, xalign=0), 0, line, 1, 1)  # Column, row, columns wide, rows high
+        grid.attach(slider, 1, line, 1, 1)
+        sliders[name] = slider
+    reset = Gtk.Button(label="Reset", halign=Gtk.Align.START)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
+    box.pack_start(dual_stream.video_widget(view), True, True, 0)
+    box.pack_start(note, False, False, 0)
+    box.pack_start(grid, False, False, 0)
+    box.pack_start(reset, False, False, 0)
+    box.show_all()  # Its window stays hidden
+    aligned_window = Gtk.Window(title="PATH Imaging aligned view")
+    aligned_window.set_default_size(900, 820)
+    aligned_window.add(box)
+    aligned.update(window=aligned_window, view=view, note=note, sliders=sliders,
+                   drawn=None)  # drawn: the two pictures and slider values of the overlay on show, see draw_aligned()
+    reset.connect("clicked", reset_aligned)
+    aligned_window.connect("delete-event", close_aligned)
+    align_button.connect("toggled", toggle_aligned)
+
+
+def toggle_aligned(button):
+    if button.get_active():
+        aligned["window"].show()
+        aligned["view"]["pipeline"].set_state(Gst.State.PLAYING)  # Only once the video widget is on the screen
+        aligned["drawn"] = None
+        aligned["timer"] = GLib.timeout_add(1000 // dual_stream.DISPLAY_FPS, draw_aligned)
+    else:
+        GLib.source_remove(aligned["timer"])
+        aligned["window"].hide()
+
+
+def close_aligned(aligned_window, event):  # Its window's close button: like pressing Aligned view again
+    align_button.set_active(False)
+    return True  # Keeps GTK from destroying the window: it is only hidden
+
+
+def reset_aligned(button):
+    for name, slider in aligned["sliders"].items():
+        slider.set_value(align.SLIDERS[name][4])  # Its value at start
+
+
+def draw_aligned():  # While the aligned view is open, as often as the live views get a picture
+    colour = None
+    fl = None
+    if imx412.NAME in cams and tevs.NAME in cams:
+        colour = cams[imx412.NAME]["shown"]  # Read once each: the capture threads replace them
+        fl = cams[tevs.NAME]["shown"]
+    if colour is None or fl is None:
+        aligned["note"].set_text("Needs both cameras streaming")
+        return True  # Keep being called
+    aligned["note"].set_text("")
+    values = {}
+    for name, slider in aligned["sliders"].items():
+        values[name] = slider.get_value()
+    drawn = aligned["drawn"]
+    if drawn is None or drawn[0] is not colour or drawn[1] is not fl or drawn[2] != values:  # Otherwise nothing new to show
+        dual_stream.show_picture(aligned["view"], align.overlay(colour, fl, values))
+        aligned["drawn"] = (colour, fl, values)
+    return True
 
 
 def rotate(clicks, event, name):  # The video was clicked: a quarter turn clockwise, and after 270 degrees back to 0
@@ -424,6 +504,7 @@ for led_name in pwm.CHANNELS:
     add_led(led_name)
 led_row.pack_start(led_note, False, False, 0)
 led_note.set_text(pwm.unavailable() or "")
+add_aligned()
 capture_button.connect("clicked", capture)
 record_button.connect("toggled", toggle_record)
 reason = recording.unavailable()  # None if this machine can record
@@ -439,6 +520,7 @@ Gtk.main()
 stop_recording()  # Before the cameras close, so both recordings end at the same moment
 for cam in cams.values():
     dual_stream.close(cam)
+aligned["view"]["pipeline"].set_state(Gst.State.NULL)
 pwm.close()  # LEDs off, after the last recorded frame
 signal.signal(signal.SIGINT, signal.default_int_handler)  # The window is gone: Ctrl+C is Python's again
 recording.wait_until_compressed()  # Without a GPU frames may still wait: stays until they are in, or Ctrl+C

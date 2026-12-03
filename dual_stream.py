@@ -1,7 +1,7 @@
 """Stream both cameras for 60 s, each in its own window (Ctrl+C stops early), then save each camera's last frame as
 <name>_raw10.npy (10-bit values) and <name>.png. camera_ui.py runs the cameras with the same functions:
 cam = start(...), video_widget(cam), play(cam), set_exposure(cam, us), set_gain(cam, gain), set_rotation(cam, degrees),
-measured_fps(cam), close(cam).
+measured_fps(cam), close(cam). Its aligned view: view = start_pictures(), video_widget(view), show_picture(view, bgr).
 
 Everything here is for BOTH cameras. What differs is in cameras/tevs.py ("fl") and cameras/imx412.py ("color"),
 reached through CAMERAS[name]. Frames are 16-bit with the 10 bits at the top (value << 6); exposure is manual.
@@ -79,6 +79,7 @@ def start(name, width, height, fps, sink="autovideosink sync=false", exposure=No
         "step": step,
         "stop": threading.Event(),  # close() sets it to end run()
         "frames": 0,  # Frames captured so far. Only run() writes "frames" and "last", from its thread
+        "shown": None,  # The newest picture the view got. Also a new array each time: camera_ui.py's aligned view reads it
         "last": None,  # The newest frame. Each frame is a new array, never changed: Capture and Record keep them
         "counted": 0,  # For measured_fps(): the frame count and the time at its last call
         "counted_at": None,
@@ -117,6 +118,7 @@ def run(cam):  # The capture thread: one per camera, until close() sets cam["sto
         if time.monotonic() - shown_at >= 1 / DISPLAY_FPS:
             shown = camera.preview(frame, cam["step"])
             src.emit("push-buffer", Gst.Buffer.new_wrapped(shown.tobytes()))
+            cam["shown"] = shown
             if recorder is not None:
                 recorder.show(shown, stamp)  # The .mp4 beside the recording gets what the window gets
             shown_at = time.monotonic()
@@ -129,6 +131,24 @@ def close(cam):  # The capture thread first: it reads the buffers that closing u
     cam["thread"].join()
     cam["cap"].close()
     cam["pipeline"].set_state(Gst.State.NULL)
+
+
+def start_pictures():
+    """A view that shows the 8-bit BGR pictures show_picture() is given, of any size: camera_ui.py's aligned view.
+    Returns the dict that video_widget() and show_picture() take. Set its pipeline PLAYING once the widget is in a
+    window, and NULL at the end."""
+    pipeline = Gst.parse_launch(f"appsrc name=src is-live=true format=time do-timestamp=true ! videoconvert ! {GTK_SINK}")
+    return {"pipeline": pipeline, "size": None}  # size: (width, height) of the last picture, which the view was told
+
+
+def show_picture(view, bgr):
+    height, width = bgr.shape[:2]
+    src = view["pipeline"].get_by_name("src")
+    if view["size"] != (width, height):  # The first picture, or the colour camera changed its size
+        caps = f"video/x-raw,format=BGR,width={width},height={height},framerate={DISPLAY_FPS}/1"
+        src.set_property("caps", Gst.Caps.from_string(caps))
+        view["size"] = (width, height)
+    src.emit("push-buffer", Gst.Buffer.new_wrapped(bgr.tobytes()))
 
 
 def set_exposure(cam, us):  # Microseconds, applied live. Both drivers call the control 'exposure'

@@ -7,6 +7,7 @@ and the Vision Components IMX412C (colour, CAM/DISP 1).
 | | |
 |---|---|
 | `camera_ui.py`, `dual_stream.py` | Live window for both cameras with size, frame rate, exposure, gain, capture and record |
+| `align.py` | The aligned view's picture: the FL picture laid over the colour one, moved by six sliders (`camera_ui.py`'s **Aligned view**) |
 | `pwm.py` | The two LED drivers' PWM lines (Pi only): on/off, frequency and duty cycle each, set from the LED row in `camera_ui.py` |
 | `recording.py` | Lossless RAW10 video (`.j2ks`, JPEG 2000): records on the Jetson's GPU or, on the Pi, on the CPU (OpenJPH); reads recordings back; makes an `.mp4` to watch |
 | `cameras/` | Capture code. The file name says which camera it is for: `imx412.py` IMX412C only (with our `Camera` class), `tevs.py` TEVS only, `shared*.py` both. See `cameras/__init__.py` |
@@ -80,6 +81,14 @@ Once: add `dtoverlay=pwm-2chan,pin=12,func=4,pin2=13,func2=4` at the end of `/bo
 
 Set each camera's exposure to a whole number of PWM periods (at 250 Hz: a multiple of 4000 µs), so every row of every
 frame sees the same share of on-time. Otherwise the picture shows bands or flickers.
+
+## Aligned view
+
+**Aligned view** in `camera_ui.py` opens a second window with the FL picture laid over the colour one, half
+see-through, and six sliders that move the FL picture: X and Y offset, roll, pitch, yaw and scale. Arrow keys move the
+slider last clicked by one step; **Reset** puts all six back. It is only a view: captures and recordings are not
+changed, the sliders start over at every run, and the two pictures it pairs can be a frame apart, since the cameras
+are not synchronised.
 
 ## Record
 
