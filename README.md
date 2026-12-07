@@ -6,9 +6,11 @@ and the Vision Components IMX412C (colour, CAM/DISP 1).
 
 | | |
 |---|---|
-| `camera_ui.py`, `dual_stream.py` | Live window for both cameras with size, frame rate, exposure, gain, capture and (Jetson) record |
-| `recording.py` | Lossless RAW10 video: records on the Jetson's GPU, reads recordings back, exports an `.mp4` to watch |
-| `vc/` | IMX412C package: `v4l2_capture.py` and `vc_controls.py` are VC's own examples, `imx412.py` is our `Camera` class |
+| `camera_ui.py`, `dual_stream.py` | Live window for both cameras with size, frame rate, exposure, gain, capture and record |
+| `align.py` | The aligned view's picture: the FL picture laid over the colour one, moved by six sliders (`camera_ui.py`'s **Aligned view**) |
+| `pwm.py` | The two LED drivers' PWM lines (Pi only): on/off, frequency and duty cycle each, set from the LED row in `camera_ui.py` |
+| `recording.py` | Lossless RAW10 video (`.j2ks`, JPEG 2000): records on the Jetson's GPU or, on the Pi, on the CPU (OpenJPH); reads recordings back; makes an `.mp4` to watch |
+| `cameras/` | Capture code. The file name says which camera it is for: `imx412.py` IMX412C only (with our `Camera` class), `tevs.py` TEVS only, `shared*.py` both. See `cameras/__init__.py` |
 | `scripts/capture_raw10.py` | Grab N IMX412C frames, save the last one (`.npy` + `.json`, `--png` preview) |
 | `docs/vc-imx412-setup.md` | IMX412C driver and boot setup |
 | `patches/`, `overlays/`, `scripts/*_camera_driver.sh` | TEVS driver build and install |
@@ -34,7 +36,8 @@ If `id` doesn't list both `video` and `i2c`, run `sudo usermod -aG video,i2c $US
 
 ```bash
 sudo apt install git build-essential device-tree-compiler linux-headers-rpi-2712 v4l-utils \
-  python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+  python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
 curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
 git clone -b tian-dev git@github.com:TheRealAniG/PATH-Imaging.git && cd PATH-Imaging
 uv venv --system-site-packages && uv sync
@@ -54,15 +57,66 @@ For the IMX412C see `docs/vc-imx412-setup.md`.
 
 ```bash
 uv run python camera_ui.py                        # both cameras live; Capture saves to ~/Desktop/PATH-captures
-uv run python scripts/capture_raw10.py --png      # one IMX412C RAW10 frame from Python (see vc/imx412.py)
+uv run python scripts/capture_raw10.py --png      # one IMX412C RAW10 frame from Python (see cameras/imx412.py)
 ```
 
 Quit with Ctrl+C, not Ctrl+Z: a paused run keeps the camera busy.
 
-## Diego capture tools
+Click a camera's video to turn its view 90° clockwise (again for 180°, 270°, back to 0°). Only the view turns:
+captures, recordings and the `.mp4` stay as the sensor delivers them.
 
-Diego's SDK capture tools, capture metadata, Git LFS samples, and push/release helper are retained.
-Their Python dependencies and uv configuration remain in `pyproject.toml` and `uv.lock`.
-See [the earlier capture reference](docs/diego-capture-reference.md) for usage and historical setup.
-The current build helper uses the newer RAW driver patch; the older Y8 RAW8 workflow
-has not been validated with it.
+## LEDs
+
+The row under the cameras in `camera_ui.py` drives the two LED drivers' PWM inputs from the Pi's hardware PWM: a tick
+box, the frequency (250 Hz at start) and the duty cycle for each. The LEDs start off and go off when the window closes.
+
+| | GPIO | Header pin |
+|---|---|---|
+| LED 1 | 12 | 32 |
+| LED 2 | 13 | 33 |
+
+Once: add `dtoverlay=pwm-2chan,pin=12,func=4,pin2=13,func2=4` at the end of `/boot/firmware/config.txt`, run
+`sudo usermod -aG gpio $USER`, and reboot. Until then the row is greyed out and says what is missing.
+`uv run python pwm.py 250 50` runs both LEDs without the window.
+
+Set each camera's exposure to a whole number of PWM periods (at 250 Hz: a multiple of 4000 µs), so every row of every
+frame sees the same share of on-time. Otherwise the picture shows bands or flickers.
+
+## Aligned view
+
+**Aligned view** in `camera_ui.py` opens a second window with the FL picture laid over the colour one, half
+see-through, and six sliders that move the FL picture: X and Y offset, roll, pitch, yaw and scale. Arrow keys move the
+slider last clicked by one step; **Reset** puts all six back. It is only a view: captures and recordings are not
+changed, the sliders start over at every run, and the two pictures it pairs can be a frame apart, since the cameras
+are not synchronised.
+
+## Record
+
+**Record** in `camera_ui.py` saves every frame of both cameras until it is pressed again, as lossless `.j2ks` files under
+`~/Desktop/PATH-captures/<sensor>/<time>/`, and right after makes an `.mp4` of the live view beside each one, to watch.
+`python recording.py file.j2ks` says what is in a recording and how many frames are missing; `recording.py`'s first
+lines show how to read the frames in Python.
+
+- **Jetson**: the GPU compresses the frames as they come. Both cameras at 24 fps, colour at full size, lose no frames
+  (measured).
+- **Pi**: the CPU compresses (OpenJPH, installed by `uv sync`), slower than the cameras send. So every frame is first
+  stored raw in `<name>.frames/` beside the recording (packed to 10 bits a pixel, written straight to the disk), and
+  background threads compress the stored frames into the `.j2ks`: while recording as far as the cores allow, and with
+  all cores after Stop. Not yet run on a Pi; measured on the Jetson with its GPU switched off, both cameras at 24 fps:
+  - Both at 1920x1080, 60 s: no frame lost. 77 % of the frames were compressed at Stop, the rest 23 s later. About
+    2 GB per recorded minute wait on the disk.
+  - Colour at full size, 20 s: 0, 0 and 1 colour frame skipped in three runs. At Stop 82 % of the FL frames and 16 %
+    of the colour frames were compressed; the rest took 50 to 60 s. About 20 GB per recorded minute wait on the disk,
+    which has to take 430 MB/s.
+  - Compressing gives way to recording: fewer threads while a recording runs, and none for 10 s after a camera
+    skipped a frame or while frames pile up in memory.
+  - The status line shows the frames still waiting, counts them down after Stop, and shows the free disk space;
+    recording stops by itself when less than 10 GB is free. Closing the window waits for the waiting frames.
+    After Ctrl+C or a power loss, `python recording.py file.j2ks --finish` compresses the rest; so does the next
+    start of `camera_ui.py`.
+  - For full size, test the disk first:
+    `dd if=/dev/zero of=~/Desktop/speed.bin bs=1M count=30000 oflag=direct status=progress`, then delete the file.
+    Under about 450 MB/s on a Pi 5 NVMe, `dtparam=pciex1_gen=3` in `/boot/firmware/config.txt` may help; otherwise
+    record colour smaller or slower. Frames the disk cannot take are counted as dropped in the status line.
+- The `.mp4` needs GStreamer's `x264enc` and `h264parse` (`gstreamer1.0-plugins-ugly`, `-bad`). Without them the
+  recording is still saved and the status line says why there is no `.mp4`.
