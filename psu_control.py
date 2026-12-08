@@ -36,10 +36,5 @@ def psu_query(psu, command):
 
 
 if __name__ == "__main__":  # Only asks: changes nothing on the supply
-    with PSU() as psu:
-        print(psu.query("*IDN?"))
-        for channel in (1, 2, 3):
-            output = psu.query(f"OUTP? (@{channel})")
-            settings = psu.query(f"APPL? CH{channel}")  # "volts,amps" it is set to
-            print(f"CH{channel}  output {'on' if output == '1' else 'off'}  set to {settings}")
-        print("errors:", psu.query("SYST:ERR?"))
+    psu = psu_open()
+    psu_query(psu, "VOLT? (@1)")
