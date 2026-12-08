@@ -19,11 +19,62 @@ def psu_query(command):
     psu_write(command)
     return psu_read()
 
+import time
+
+PICTURE_SECONDS = 3  # How long psu_picture_setting() keeps channels 2 and 3 on
+VOLT_TOLERANCE = 0.1  # Volts the measurement may be above the setting before it counts as exceeding
+CURR_TOLERANCE = 0.01  # Amps, the same for the current
+
+
+def psu_reset():  # Power-on settings: all outputs off, 0 V, current limits 5, 1, 1 A; and an empty error list
+    psu_write("*RST")
+    print("reset: sent *RST (outputs off, 0 V, current limits 5, 1, 1 A)")
+    psu_write("*CLS")  # *RST leaves old errors in the list
+    print("reset: sent *CLS (error list emptied)")
+    print("reset: done" if psu_query("*OPC?") == "1" else "reset: the supply did not confirm")  # Answers 1 once both are done
+
+
+def psu_picture_setting(V2, A2, V3, A3):
+    """Channels 2 and 3 on for PICTURE_SECONDS: V2, V3 in volts, current limits A2, A3 in amps (above 1 A lowered to
+    1 A). Measures both channels the whole time; if either goes above its setting or switches itself off, stops at
+    once. Always ends with psu_reset(), so every output is off afterwards. Returns True if the full time ran."""
+    A2 = min(A2, 1)
+    A3 = min(A3, 1)
+    for channel, volts in ((2, V2), (3, V3)):
+        if not 0 <= volts <= 30.9:
+            raise ValueError(f"CH{channel}: {volts} V is outside 0 to 30.9 V")
+    try:
+        psu_write("*CLS")  # So the check below sees only errors from these settings
+        psu_write(f"VOLT {V2}, (@2)")
+        psu_write(f"CURR {A2}, (@2)")
+        psu_write(f"VOLT {V3}, (@3)")
+        psu_write(f"CURR {A3}, (@3)")
+        error = psu_query("SYST:ERR?")
+        if not error.startswith("+0"):
+            print(f"the supply refused a setting: {error}")
+            return False
+        psu_write("OUTP ON, (@2,3)")
+        end = time.monotonic() + PICTURE_SECONDS
+        while time.monotonic() < end:
+            volts2, volts3 = (float(v) for v in psu_query("MEAS:VOLT? (@2,3)").split(","))
+            amps2, amps3 = (float(a) for a in psu_query("MEAS:CURR? (@2,3)").split(","))
+            on = psu_query("OUTP? (@2,3)")  # "1,1" while both are on; protection switches one off
+            if volts2 > V2 + VOLT_TOLERANCE or amps2 > A2 + CURR_TOLERANCE:
+                print(f"CH2 exceeded: {volts2} V, {amps2} A (set {V2} V, {A2} A)")
+                return False
+            if volts3 > V3 + VOLT_TOLERANCE or amps3 > A3 + CURR_TOLERANCE:
+                print(f"CH3 exceeded: {volts3} V, {amps3} A (set {V3} V, {A3} A)")
+                return False
+            if on != "1,1":
+                print(f"an output switched itself off: {on}")
+                return False
+        return True
+    finally:  # Also after an error or Ctrl+C
+        psu_reset()
+
 
 if __name__ == "__main__":  # Resets the supply, then checks it is in its power-on state: all outputs off
-    psu_write("*RST")  # Power-on settings: outputs off, 0 V, current limits 5, 1, 1 A
-    print("reset done:", psu_query("*OPC?"))  # Answers 1 once the reset is done
-
+    psu_reset()
 
     identity = psu_query("*IDN?")  # Maker, model, serial number, firmware versions
     model = identity.split(",")[1] 
