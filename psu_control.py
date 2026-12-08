@@ -79,9 +79,9 @@ if __name__ == "__main__":  # Resets the supply, then checks it is in its power-
     psu_reset()
 
     identity = psu_query("*IDN?")  # Maker, model, serial number, firmware versions
-    model = identity.split(",")[1] 
-    print("the model is", identity.split(",")[0:2]) # The second of the four fields
-    assert model == "EDU36311A", f"not an EDU36311A: {identity}"
+    model = identity.split(",")[0:2] 
+    print("the model is", model) # The second of the four fields
+    assert model[1] == "EDU36311A", f"not an EDU36311A: {identity}"
 
     limit1 = psu_query("CURR? (@1)")  # Current limit, amps
     volts1 = psu_query("VOLT? (@1)")  # Set voltage, volts
