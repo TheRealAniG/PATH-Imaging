@@ -1,7 +1,7 @@
 
 DEVICE = "/dev/usbtmc0"
 READ_SIZE = 4096  # Bytes: any answer of this supply fits
-PICTURE_SECONDS = 3  # How long psu_picture_setting() keeps channels 2 and 3 on
+PICTURE_SECONDS = 10  # How long psu_picture_setting() keeps channels 2 and 3 on
 VOLT_TOLERANCE = 0.1  # Volts the measurement may be above the setting before it counts as exceeding
 CURR_TOLERANCE = 0.01  # Amps, the same for the current
 VOLT_RANGE = (0, 30.9)  # Volts psu_picture_setting() accepts for channels 2 and 3: the supply's range
