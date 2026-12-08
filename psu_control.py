@@ -35,11 +35,12 @@ def psu_reset():  # Power-on settings: all outputs off, 0 V, current limits 5, 1
 
 
 def psu_picture_setting(V2, A2, V3, A3, during=None, during_after=1):
-    """Channels 2 and 3 on for PICTURE_SECONDS: V2, V3 in volts, current limits A2, A3 in amps
-    (CURR_RANGE, VOLT_RANGE at the top); anything outside is refused before the supply is touched. Measures both channels the whole time; if either
-    goes above its setting or switches itself off, stops at once. Always ends with psu_reset(), so every output is off
-    afterwards. during: a function called once, during_after seconds after the outputs went on (camera_ui.py saves the
-    picture there). Returns None if the full time ran without a problem, otherwise the problem as text."""
+    """Channels 2 and 3 on for PICTURE_SECONDS: V2, V3 in volts, current limits A2, A3 in amps (VOLT_RANGE,
+    CURR_RANGE at the top); anything outside is refused before the supply is touched. Measures both channels the whole
+    time and prints each reading; if either goes above its setting or switches itself off, stops at once. Always ends
+    with psu_reset(), so every output is off afterwards. during: a function called once, during_after seconds after
+    the outputs went on (camera_ui.py saves the picture there). Returns None if the full time ran without a problem,
+    otherwise the problem as text."""
     for channel, volts, amps in ((2, V2, A2), (3, V3, A3)):
         if not VOLT_RANGE[0] <= volts <= VOLT_RANGE[1]:
             raise ValueError(f"CH{channel}: {volts} V is outside {VOLT_RANGE[0]} to {VOLT_RANGE[1]} V")
@@ -66,6 +67,7 @@ def psu_picture_setting(V2, A2, V3, A3, during=None, during_after=1):
             volts3 = psu_query("MEAS:VOLT? (@3)")
             amps2 = psu_query("MEAS:CURR? (@2)")
             amps3 = psu_query("MEAS:CURR? (@3)")
+            print(f"{time.monotonic() - started:4.2f} s  CH2 {volts2:.3f} V {amps2:.4f} A  CH3 {volts3:.3f} V {amps3:.4f} A")
             on = psu_query("OUTP? (@2,3)")  # "1,1" while both are on; protection switches one off
             if volts2 > V2 + VOLT_TOLERANCE or amps2 > A2 + CURR_TOLERANCE:
                 problem = f"CH2 exceeded: {volts2} V, {amps2} A (set {V2} V, {A2} A)"
