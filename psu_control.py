@@ -28,7 +28,7 @@ def psu_write(psu, command):
     psu.write((command + "\n").encode("ascii"))
 
 def psu_read(psu):
-    return psu.read()
+    return psu.read(4096)
 
 def psu_query(psu, command):
     psu_write(psu, command)
