@@ -37,4 +37,4 @@ def psu_query(psu, command):
 
 if __name__ == "__main__":  # Only asks: changes nothing on the supply
     psu = psu_open()
-    psu_query(psu, "VOLT? (@1)")
+    print(psu_query(psu, "VOLT? (@1)"))
