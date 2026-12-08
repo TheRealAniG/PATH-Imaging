@@ -48,4 +48,6 @@ if __name__ == "__main__":  # Only asks: changes nothing on the supply
     print(float(psu_query(psu, "CURR? (@2)")))  # (1 at power-on)
     print(float(psu_query(psu, "VOLT? (@1)")))
     print(float(psu_query(psu, "VOLT? (@2)")))
+    print(float(psu_query(psu, "MEAS:CURR? (@1)")))  # Measured current, amps: about 0 while the output is off
+    print(float(psu_query(psu, "MEAS:CURR? (@2)")))
 
