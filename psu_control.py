@@ -37,6 +37,15 @@ def psu_query(psu, command):
 
 if __name__ == "__main__":  # Only asks: changes nothing on the supply
     psu = psu_open()
+    # assert device ID
+
+    # assert voltage ch1 ch2 ch3 are 0
+    # asset current limit 5A for CH1 and 1A for CH2 CH3
+
+    # increase
+
+    print(psu_query(psu, "*IDN"))
+
     print(psu_query(psu, "VOLT? (@1)"))
     print(psu_query(psu, "VOLT? (@2)"))
 
