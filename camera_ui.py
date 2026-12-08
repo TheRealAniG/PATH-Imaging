@@ -22,6 +22,12 @@ A click on a camera's video turns its view 90 degrees clockwise. Only the view: 
 Aligned view opens a second window: the FL picture laid over the colour one, half see-through, and six sliders that
 move it (align.py). Also only a view, not turned by the clicks above, and the sliders start over at every run.
 
+Capture with light switches on the power supply's channels 2 and 3 (psu_control.py) with the volts and amps in the
+Light row, saves each camera's newest frame 1 s later, and switches everything off after 3 s. The supply is watched
+the whole time; if an output goes above its setting or switches itself off, the light stops at once, the picture is
+kept, and the status line says so. Beside each picture, <name>_light.txt notes the settings and how it went. At start
+the supply is reset and checked (psu_init()); without it, the Light row is greyed out and says why.
+
 Picking a size or frame rate restarts that camera. Close the window or press Ctrl+C to stop.
 Run: uv run python camera_ui.py   (Jetson: .venv/bin/python camera_ui.py)
 """
@@ -42,6 +48,12 @@ from cameras import CAMERAS, imx412, shared, tevs
 import dual_stream
 import pwm
 import recording
+try:
+    import psu_control  # Opens the supply as it is imported
+    PSU_MISSING = None
+except OSError as error:  # Not plugged in, or no permission: see psu_control.py
+    psu_control = None
+    PSU_MISSING = f"No power supply: {error}"
 
 CAPTURES = Path.home() / "Desktop" / "PATH-captures"
 LEAST_FREE = 10e9  # Recording stops by itself when the disk has fewer bytes free than this
@@ -55,6 +67,7 @@ cams = {}  # By camera name: the cameras that are streaming, each the cam that d
 columns = {}  # By camera name: its widgets, see add_column()
 leds = {}  # By LED name: its widgets, see add_led()
 aligned = {}  # The aligned view's parts, see add_aligned()
+light = {}  # The Light row's boxes by name ("V2", "A2", "V3", "A3"), see add_light()
 making = {}  # After Record stops, until its frames are compressed and its .mp4s made: see stop_recording()
 
 window = Gtk.Window(title="PATH Imaging cameras")
@@ -63,17 +76,22 @@ page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
 row = Gtk.Box(spacing=12, homogeneous=True)  # One column per camera, see add_column()
 led_row = Gtk.Box(spacing=6)  # Under the cameras: see add_led()
 led_note = Gtk.Label()  # At its end: why the LEDs cannot be driven, or what the last change failed with
+light_row = Gtk.Box(spacing=6)  # Under the LEDs: the power supply's channels 2 and 3 for Capture with light
+light_note = Gtk.Label()  # At its end: why there is no supply
 bar = Gtk.Box(spacing=12)  # Along the bottom
 capture_button = Gtk.Button(label="Capture")
+light_button = Gtk.Button(label="Capture with light")
 record_button = Gtk.ToggleButton(label="Record")
 align_button = Gtk.ToggleButton(label="Aligned view")
 status = Gtk.Label()
 bar.pack_start(capture_button, False, False, 0)
+bar.pack_start(light_button, False, False, 0)
 bar.pack_start(record_button, False, False, 0)
 bar.pack_start(align_button, False, False, 0)
 bar.pack_start(status, False, False, 0)
 page.pack_start(row, True, True, 0)
 page.pack_start(led_row, False, False, 0)
+page.pack_start(light_row, False, False, 0)
 page.pack_start(bar, False, False, 0)
 window.add(page)
 
@@ -327,6 +345,92 @@ def capture(button):  # Each camera's newest frame, saved in the background so t
     status.set_text(f"Saving {stamp} ...")
 
 
+def add_light():
+    """The Light row: volts and amps for the power supply's channels 2 and 3, which Capture with light uses."""
+    volt_low, volt_high = psu_control.VOLT_RANGE if psu_control else (0, 30.9)
+    curr_low, curr_high = psu_control.CURR_RANGE if psu_control else (0.001, 1)
+    light_row.pack_start(Gtk.Label(label="Light"), False, False, 0)
+    for channel in (2, 3):
+        volts = Gtk.SpinButton.new_with_range(volt_low, volt_high, 0.1)
+        volts.set_digits(2)
+        volts.set_value(0)  # Nothing lights until real values are typed
+        amps = Gtk.SpinButton.new_with_range(curr_low, curr_high, 0.01)
+        amps.set_digits(3)
+        amps.set_value(0.1)
+        for widget in [Gtk.Label(label=f"CH{channel} V"), volts, Gtk.Label(label="A"), amps]:
+            light_row.pack_start(widget, False, False, 0)
+        amps.set_margin_end(18)  # A gap before the next channel
+        light[f"V{channel}"] = volts
+        light[f"A{channel}"] = amps
+    light_row.pack_start(light_note, False, False, 0)
+
+
+def set_light_usable(usable, note=""):  # The Light row and its button: greyed out while the supply is busy or missing
+    for box in light.values():
+        box.set_sensitive(usable)
+    light_button.set_sensitive(usable)
+    light_note.set_text(note)
+    return False  # Also called through GLib.idle_add: once
+
+
+def start_psu():  # Once the window is up: reset the supply and check it, or grey out the Light row
+    if psu_control is None:
+        set_light_usable(False, PSU_MISSING)
+        return False
+    try:
+        psu_control.psu_init()
+        set_light_usable(True)
+    except (AssertionError, OSError, ValueError) as error:  # Not our supply, not in its power-on state, or no answer
+        set_light_usable(False, f"Power supply not ready: {error}")
+    return False  # Called through GLib.idle_add: once
+
+
+def capture_with_light(button):
+    """Light on with the Light row's values, the picture 1 s later, light off after 3 s: in a background thread,
+    since the supply is watched for those 3 s and the live views must not pause."""
+    values = {name: box.get_value() for name, box in light.items()}
+    chosen = list(cams.values())  # The cameras streaming now
+    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    set_light_usable(False, "light on ...")
+    status.set_text(f"Capture with light {stamp} ...")
+    threading.Thread(target=light_capture, args=[values, chosen, stamp]).start()
+
+
+def light_capture(values, chosen, stamp):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
+    saved = []  # The paths the picture went to, without their endings
+    saving = []  # Their save threads: the status line waits for them, so save()'s own message comes first
+
+    def take():  # psu_control calls it 1 s after the light went on
+        for cam in chosen:
+            frame = cam["last"]
+            if frame is not None:
+                path = file_path(cam, stamp)
+                saved.append(path)
+                saver = threading.Thread(target=save, args=[cam["name"], frame, path])
+                saver.start()
+                saving.append(saver)
+
+    try:
+        problem = psu_control.psu_picture_setting(values["V2"], values["A2"], values["V3"], values["A3"], during=take)
+    except (OSError, ValueError) as error:  # The supply stopped answering, or a value it does not take
+        problem = f"power supply: {error}"
+    for saver in saving:
+        saver.join()
+    settings = f"CH2 {values['V2']:g} V {values['A2']:g} A, CH3 {values['V3']:g} V {values['A3']:g} A"
+    result = problem or "OK: the full 3 s, nothing exceeded"
+    for path in saved:  # Beside each picture: how it was lit
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path + "_light.txt").write_text(f"{settings}\n{result}\n")
+    if not saved:
+        text = f"Capture with light {stamp}: no picture taken. {result}"
+    elif problem:
+        text = f"Saved {CAPTURES}/*/{stamp}/ with light, LIGHT PROBLEM: {problem}"
+    else:
+        text = f"Saved {CAPTURES}/*/{stamp}/ with light ({settings})"
+    GLib.idle_add(status.set_text, text)
+    GLib.idle_add(set_light_usable, True)
+
+
 def save(name, frame, path):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
     folder = Path(path).parent
     folder.mkdir(parents=True, exist_ok=True)
@@ -505,7 +609,9 @@ for led_name in pwm.CHANNELS:
 led_row.pack_start(led_note, False, False, 0)
 led_note.set_text(pwm.unavailable() or "")
 add_aligned()
+add_light()
 capture_button.connect("clicked", capture)
+light_button.connect("clicked", capture_with_light)
 record_button.connect("toggled", toggle_record)
 reason = recording.unavailable()  # None if this machine can record
 if reason:
@@ -515,6 +621,8 @@ GLib.timeout_add(1000, update_info)
 GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, Gtk.main_quit)  # Ctrl+C: like closing the window
 window.connect("destroy", Gtk.main_quit)
 window.show_all()
+set_light_usable(False, "checking the power supply ...")
+GLib.idle_add(start_psu)  # Once the window is drawn: the check takes a moment
 Gtk.main()
 
 stop_recording()  # Before the cameras close, so both recordings end at the same moment
