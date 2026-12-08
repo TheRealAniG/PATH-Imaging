@@ -28,7 +28,7 @@ def psu_write(psu, command):
     psu.write((command + "\n").encode("ascii"))
 
 def psu_read(psu):
-    return psu.read(4096)
+    return psu.read(4096).decode("ascii").strip()
 
 def psu_query(psu, command):
     psu_write(psu, command)
@@ -38,3 +38,5 @@ def psu_query(psu, command):
 if __name__ == "__main__":  # Only asks: changes nothing on the supply
     psu = psu_open()
     print(psu_query(psu, "VOLT? (@1)"))
+    print(psu_query(psu, "VOLT? (@2)"))
+
