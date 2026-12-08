@@ -112,4 +112,4 @@ def psu_init():
 
 if __name__ == "__main__":
     psu_init()
-    psue
+    psu_picture_setting(10, 1, 10, 1)
