@@ -12,8 +12,12 @@ def psu_write(command):
         _psu = open(DEVICE, "r+b", buffering=0)
     _psu.write((command + "\n").encode("ascii"))
 
-def psu_read():
-    return _psu.read(READ_SIZE).decode("ascii").strip()
+def psu_read():  # One answer: a number if it is one ("+5.00000000E+00" -> 5.0), otherwise the text without its line end
+    answer = _psu.read(READ_SIZE).decode("ascii").strip()
+    try:
+        return float(answer)
+    except ValueError:  # Names, errors, lists like "1,1" or "5.0,1.0"
+        return answer
 
 def psu_query(command):
     psu_write(command)
@@ -28,10 +32,8 @@ CURR_TOLERANCE = 0.01  # Amps, the same for the current
 
 def psu_reset():  # Power-on settings: all outputs off, 0 V, current limits 5, 1, 1 A; and an empty error list
     psu_write("*RST")
-    print("reset: sent *RST (outputs off, 0 V, current limits 5, 1, 1 A)")
     psu_write("*CLS")  # *RST leaves old errors in the list
-    print("reset: sent *CLS (error list emptied)")
-    print("reset: done" if psu_query("*OPC?") == "1" else "reset: the supply did not confirm")  # Answers 1 once both are done
+    print("reset: done" if psu_query("*OPC?") == 1 else "reset: the supply did not confirm")  # Answers 1 once both are done
 
 
 def psu_picture_setting(V2, A2, V3, A3):
@@ -81,25 +83,25 @@ if __name__ == "__main__":  # Resets the supply, then checks it is in its power-
     print("the model is", identity.split(",")[0:2]) # The second of the four fields
     assert model == "EDU36311A", f"not an EDU36311A: {identity}"
 
-    limit1 = float(psu_query("CURR? (@1)"))  # Current limit, amps
-    volts1 = float(psu_query("VOLT? (@1)"))  # Set voltage, volts
-    amps1 = float(psu_query("MEAS:CURR? (@1)"))  # Measured current, amps
+    limit1 = psu_query("CURR? (@1)")  # Current limit, amps
+    volts1 = psu_query("VOLT? (@1)")  # Set voltage, volts
+    amps1 = psu_query("MEAS:CURR? (@1)")  # Measured current, amps
     print(f"CH1: limit {limit1} A, set {volts1} V, measured {amps1:.6f} A")
     assert abs(limit1 - 5) < 0.001, f"CH1 current limit {limit1} A, not 5 A"
     assert abs(volts1) < 0.001, f"CH1 set to {volts1} V, not 0"
     assert abs(amps1) < 0.001, f"CH1 measures {amps1} A with its output off"  # Noise is around 0.0001 A
 
-    limit2 = float(psu_query("CURR? (@2)"))  # Current limit, amps
-    volts2 = float(psu_query("VOLT? (@2)"))  # Set voltage, volts
-    amps2 = float(psu_query("MEAS:CURR? (@2)"))  # Measured current, amps
+    limit2 = psu_query("CURR? (@2)")  # Current limit, amps
+    volts2 = psu_query("VOLT? (@2)")  # Set voltage, volts
+    amps2 = psu_query("MEAS:CURR? (@2)")  # Measured current, amps
     print(f"CH2: limit {limit2} A, set {volts2} V, measured {amps2:.6f} A")
     assert abs(limit2 - 1) < 0.001, f"CH2 current limit {limit2} A, not 1 A"
     assert abs(volts2) < 0.001, f"CH2 set to {volts2} V, not 0"
     assert abs(amps2) < 0.001, f"CH2 measures {amps2} A with its output off"  # Noise is around 0.0001 A
 
-    limit3 = float(psu_query("CURR? (@3)"))  # Current limit, amps
-    volts3 = float(psu_query("VOLT? (@3)"))  # Set voltage, volts
-    amps3 = float(psu_query("MEAS:CURR? (@3)"))  # Measured current, amps
+    limit3 = psu_query("CURR? (@3)")  # Current limit, amps
+    volts3 = psu_query("VOLT? (@3)")  # Set voltage, volts
+    amps3 = psu_query("MEAS:CURR? (@3)")  # Measured current, amps
     print(f"CH3: limit {limit3} A, set {volts3} V, measured {amps3:.6f} A")
     assert abs(limit3 - 1) < 0.001, f"CH3 current limit {limit3} A, not 1 A"
     assert abs(volts3) < 0.001, f"CH3 set to {volts3} V, not 0"
