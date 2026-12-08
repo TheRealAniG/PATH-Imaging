@@ -44,7 +44,7 @@ if __name__ == "__main__":  # Only asks: changes nothing on the supply
 
     # increase
 
-    print(psu_query(psu, "*IDN"))
+    print(psu_query(psu, "*IDN?"))
 
     print(psu_query(psu, "VOLT? (@1)"))
     print(psu_query(psu, "VOLT? (@2)"))
