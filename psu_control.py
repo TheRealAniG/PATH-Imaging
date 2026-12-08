@@ -39,7 +39,7 @@ if __name__ == "__main__":  # Resets the supply, then checks it is in its power-
     psu = psu_open()
 
     psu_write(psu, "*RST")  # Power-on settings: outputs off, 0 V, current limits 5, 1, 1 A
-    psu_query(psu, "*OPC?")  # Answers 1 once the reset is done
+    print("reset done:", psu_query(psu, "*OPC?"))  # Answers 1 once the reset is done
 
 
     identity = psu_query(psu, "*IDN?")  # Maker, model, serial number, firmware versions
