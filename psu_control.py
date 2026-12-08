@@ -32,7 +32,7 @@ def psu_read(psu):
 
 def psu_query(psu, command):
     psu_write(psu, command)
-    return psu_read(pus)
+    return psu_read(psu)
 
 
 if __name__ == "__main__":  # Only asks: changes nothing on the supply
