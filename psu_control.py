@@ -35,19 +35,41 @@ def psu_query(psu, command):
     return psu_read(psu)
 
 
-if __name__ == "__main__":  # Only asks: changes nothing on the supply
+if __name__ == "__main__":  # Resets the supply, then checks it is in its power-on state: all outputs off
     psu = psu_open()
-    
+
+    psu_write(psu, "*RST")  # Power-on settings: outputs off, 0 V, current limits 5, 1, 1 A
+    psu_query(psu, "*OPC?")  # Answers 1 once the reset is done
+
 
     identity = psu_query(psu, "*IDN?")  # Maker, model, serial number, firmware versions
     print(identity)
     model = identity.split(",")[1]  # The second of the four fields
     assert model == "EDU36311A", f"not an EDU36311A: {identity}"
 
-    print(float(psu_query(psu, "CURR? (@1)")))  # Current limit, amps (5 at power-on)
-    print(float(psu_query(psu, "CURR? (@2)")))  # (1 at power-on)
-    print(float(psu_query(psu, "VOLT? (@1)")))
-    print(float(psu_query(psu, "VOLT? (@2)")))
-    print(float(psu_query(psu, "MEAS:CURR? (@1)")))  # Measured current, amps: about 0 while the output is off
-    print(float(psu_query(psu, "MEAS:CURR? (@2)")))
+    limit1 = float(psu_query(psu, "CURR? (@1)"))  # Current limit, amps
+    volts1 = float(psu_query(psu, "VOLT? (@1)"))  # Set voltage, volts
+    amps1 = float(psu_query(psu, "MEAS:CURR? (@1)"))  # Measured current, amps
+    print(f"CH1: limit {limit1} A, set {volts1} V, measured {amps1:.6f} A")
+    assert abs(limit1 - 5) < 0.001, f"CH1 current limit {limit1} A, not 5 A"
+    assert abs(volts1) < 0.001, f"CH1 set to {volts1} V, not 0"
+    assert abs(amps1) < 0.001, f"CH1 measures {amps1} A with its output off"  # Noise is around 0.0001 A
+
+    limit2 = float(psu_query(psu, "CURR? (@2)"))  # Current limit, amps
+    volts2 = float(psu_query(psu, "VOLT? (@2)"))  # Set voltage, volts
+    amps2 = float(psu_query(psu, "MEAS:CURR? (@2)"))  # Measured current, amps
+    print(f"CH2: limit {limit2} A, set {volts2} V, measured {amps2:.6f} A")
+    assert abs(limit2 - 1) < 0.001, f"CH2 current limit {limit2} A, not 1 A"
+    assert abs(volts2) < 0.001, f"CH2 set to {volts2} V, not 0"
+    assert abs(amps2) < 0.001, f"CH2 measures {amps2} A with its output off"  # Noise is around 0.0001 A
+
+    limit3 = float(psu_query(psu, "CURR? (@3)"))  # Current limit, amps
+    volts3 = float(psu_query(psu, "VOLT? (@3)"))  # Set voltage, volts
+    amps3 = float(psu_query(psu, "MEAS:CURR? (@3)"))  # Measured current, amps
+    print(f"CH3: limit {limit3} A, set {volts3} V, measured {amps3:.6f} A")
+    assert abs(limit3 - 1) < 0.001, f"CH3 current limit {limit3} A, not 1 A"
+    assert abs(volts3) < 0.001, f"CH3 set to {volts3} V, not 0"
+    assert abs(amps3) < 0.001, f"CH3 measures {amps3} A with its output off"  # Noise is around 0.0001 A
+
+    print("Reset OK")
 
