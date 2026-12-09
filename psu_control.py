@@ -78,6 +78,7 @@ def psu_picture_setting(V2, A2, V3, A3, during=None, during_after=1):
             if problem:
                 print(problem)
                 break
+            time.sleep(1)  # Let the supply update its own display between checks
         if during is not None:  # Stopped before during_after: still take the picture, it will be marked
             during()
         return problem
@@ -114,4 +115,4 @@ def psu_init():
 
 if __name__ == "__main__":
     psu_init()
-    psu_picture_setting(10, 1, 10, 1)
+    psu_picture_setting(5, 1, 5, 1)
