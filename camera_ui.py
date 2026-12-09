@@ -90,7 +90,7 @@ bar.pack_start(record_button, False, False, 0)
 bar.pack_start(align_button, False, False, 0)
 bar.pack_start(status, False, False, 0)
 page.pack_start(row, True, True, 0)
-page.pack_start(led_row, False, False, 0)
+# page.pack_start(led_row, False, False, 0)  # PWM LED row hidden for now: see the commented lines at the end
 page.pack_start(light_row, False, False, 0)
 page.pack_start(bar, False, False, 0)
 window.add(page)
@@ -604,10 +604,11 @@ for unfinished in recording.unfinished(CAPTURES):  # Recordings whose frames an 
         print(f"finishing {unfinished} in the background")
 for camera_name in CAMERAS:
     add_column(camera_name)
-for led_name in pwm.CHANNELS:
-    add_led(led_name)
-led_row.pack_start(led_note, False, False, 0)
-led_note.set_text(pwm.unavailable() or "")
+# PWM LED row hidden for now. To bring it back, uncomment these four lines and the led_row line near the top.
+# for led_name in pwm.CHANNELS:
+#     add_led(led_name)
+# led_row.pack_start(led_note, False, False, 0)
+# led_note.set_text(pwm.unavailable() or "")
 add_aligned()
 add_light()
 capture_button.connect("clicked", capture)
