@@ -62,9 +62,9 @@ def gain_control(gain):  # (driver control, its value) for a gain in GAIN_RANGE'
     return "analogue_gain", round(gain * 1000) 
 
 
-def preview(frame, step):  # Live view: demosaiced, every step-th pixel, white balanced, stretched, 8-bit BGR
-    import cv2
-    return _balance(cv2.cvtColor(frame, cv2.COLOR_BayerBG2BGR)[::step, ::step])  # RGGB
+def preview(frame, step):  # Live view: each sampled 2x2 RGGB block becomes one BGR pixel, white balanced, stretched, 8-bit
+    s = 2 * step
+    return _balance(np.dstack((frame[1::s, 1::s], frame[::s, 1::s], frame[::s, ::s])))
 
 
 def picture(frame):  # For Capture's .png: the live view's picture at full size, every pixel demosaiced, 8-bit BGR
