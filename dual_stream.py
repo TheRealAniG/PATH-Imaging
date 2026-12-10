@@ -48,7 +48,7 @@ def start(name, width, height, fps, sink="autovideosink sync=false", exposure=No
         camera.configure_pi(media, entity, subdev, width, height, fps, exposure)
         cap = shared.open_capture(video, (width, height, camera.PIXEL_FORMAT), camera.BUFFERS)
 
-    step = max(1, width // 1280)  # preview() keeps every step-th pixel (colour: every step-th 2x2 block)
+    step = max(1, width // 1280)  # preview() keeps every step-th pixel
     blank = np.zeros((height, width), np.uint16)
     shown = camera.preview(blank, step)  # The preview of a blank frame has the shape run() will push
     shown_height = shown.shape[0]

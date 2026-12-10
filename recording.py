@@ -732,7 +732,7 @@ def wait_until_compressed():
 
 def to_mp4(rec, out):  # A copy to watch: every frame as the live view shows it, at its capture time
     from cameras import CAMERAS
-    preview, step = CAMERAS[rec.info["camera"]].preview, max(1, rec.info["width"] // (1280 if rec.info["pattern"] == "mono" else 2000))  # Colour halves again: 4032 wide becomes 1008
+    preview, step = CAMERAS[rec.info["camera"]].preview, max(1, rec.info["width"] // 1280)  # As dual_stream.start() picks it
     video = Video(out, rec.skipped()[1])
     for i in range(len(rec)):
         video.add(preview(rec[i] << 6, step), rec.times[i])
