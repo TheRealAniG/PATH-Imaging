@@ -7,7 +7,6 @@ CURR_TOLERANCE = 0.01  # Amps, the same for the current
 VOLT_RANGE = (0, 30.9)  # Volts psu_picture_setting() accepts for channels 2 and 3: the supply's range
 CURR_RANGE = (0.001, 1)  # Amps it accepts as their current limit: the supply's least, and our cap
 
-
 import time
 
 psu = open(DEVICE, "r+b", buffering=0)  # The one supply, opened when this file is run or imported
