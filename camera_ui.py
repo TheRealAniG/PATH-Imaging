@@ -52,6 +52,7 @@ if shared.IS_JETSON:
     if "MAXN" not in power_mode:
         POWER_HINT = " (power mode is not MAXN_SUPER: sudo nvpmodel -m 2)"
 
+process_fl = None  # Optional FL frame processor supplied by main()
 cams = {}  # By camera name: the cameras that are streaming, each the cam that dual_stream.start() returned
 columns = {}  # By camera name: its widgets, see add_column()
 leds = {}  # By LED name: its widgets, see add_led()
@@ -173,6 +174,8 @@ def restart(name):
     slot.show_all()
     dual_stream.set_gain(cam, column["gain"].get_value())
     dual_stream.set_rotation(cam, column["rotation"])
+    if name == tevs.NAME and process_fl is not None:
+        cam["frame_processor"] = lambda: process_fl(cams)
     dual_stream.play(cam)  # Only once the video widget is inside the window
     cams[name] = cam
 
@@ -324,15 +327,21 @@ def capture(button):  # Each camera's newest frame, saved in the background so t
         frame = cam["last"]
         if frame is not None:
             path = file_path(cam, stamp)
-            threading.Thread(target=save, args=[cam["name"], frame, path]).start()
+            args = (cam["name"], frame, path, cam.get("frame_processor"))
+            threading.Thread(target=save, args=args).start()
     status.set_text(f"Saving {stamp} ...")
 
 
-def save(name, frame, path):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
+def save(name, frame, path, frame_processor=None):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
     folder = Path(path).parent
     folder.mkdir(parents=True, exist_ok=True)
-    (frame >> 6).tofile(path + ".raw")  # True 10-bit values
-    cv2.imwrite(path + ".png", CAMERAS[name].picture(frame))  # As the window shows it: unstretched, a dim scene looks black
+    process_frame = frame_processor() if frame_processor is not None else None
+    raw = process_frame(frame) if process_frame is not None else frame
+    (raw >> 6).tofile(path + ".raw")  # True 10-bit values
+    picture = CAMERAS[name].picture(frame)
+    if process_frame is not None:
+        picture = process_frame(picture)
+    cv2.imwrite(path + ".png", picture)
     GLib.idle_add(status.set_text, f"Saved {CAPTURES}/*/{folder.name}/")
 
 
@@ -496,32 +505,39 @@ def update_info():  # Once a second: the measured frame rates, and the recording
     return True  # Keep being called
 
 
-for unfinished in recording.unfinished(CAPTURES):  # Recordings whose frames an earlier run did not finish compressing
-    if recording.finish(unfinished) is not None:
-        print(f"finishing {unfinished} in the background")
-for camera_name in CAMERAS:
-    add_column(camera_name)
-for led_name in pwm.CHANNELS:
-    add_led(led_name)
-led_row.pack_start(led_note, False, False, 0)
-led_note.set_text(pwm.unavailable() or "")
-add_aligned()
-capture_button.connect("clicked", capture)
-record_button.connect("toggled", toggle_record)
-reason = recording.unavailable()  # None if this machine can record
-if reason:
-    record_button.set_sensitive(False)
-    record_button.set_tooltip_text(reason)
-GLib.timeout_add(1000, update_info)
-GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, Gtk.main_quit)  # Ctrl+C: like closing the window
-window.connect("destroy", Gtk.main_quit)
-window.show_all()
-Gtk.main()
+def main(fl_processor=None):
+    global process_fl
+    process_fl = fl_processor
+    for unfinished in recording.unfinished(CAPTURES):  # Recordings whose frames an earlier run did not finish compressing
+        if recording.finish(unfinished) is not None:
+            print(f"finishing {unfinished} in the background")
+    for camera_name in CAMERAS:
+        add_column(camera_name)
+    for led_name in pwm.CHANNELS:
+        add_led(led_name)
+    led_row.pack_start(led_note, False, False, 0)
+    led_note.set_text(pwm.unavailable() or "")
+    add_aligned()
+    capture_button.connect("clicked", capture)
+    record_button.connect("toggled", toggle_record)
+    reason = recording.unavailable()  # None if this machine can record
+    if reason:
+        record_button.set_sensitive(False)
+        record_button.set_tooltip_text(reason)
+    GLib.timeout_add(1000, update_info)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, Gtk.main_quit)  # Ctrl+C: like closing the window
+    window.connect("destroy", Gtk.main_quit)
+    window.show_all()
+    Gtk.main()
 
-stop_recording()  # Before the cameras close, so both recordings end at the same moment
-for cam in cams.values():
-    dual_stream.close(cam)
-aligned["view"]["pipeline"].set_state(Gst.State.NULL)
-pwm.close()  # LEDs off, after the last recorded frame
-signal.signal(signal.SIGINT, signal.default_int_handler)  # The window is gone: Ctrl+C is Python's again
-recording.wait_until_compressed()  # Without a GPU frames may still wait: stays until they are in, or Ctrl+C
+    stop_recording()  # Before the cameras close, so both recordings end at the same moment
+    for cam in cams.values():
+        dual_stream.close(cam)
+    aligned["view"]["pipeline"].set_state(Gst.State.NULL)
+    pwm.close()  # LEDs off, after the last recorded frame
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # The window is gone: Ctrl+C is Python's again
+    recording.wait_until_compressed()  # Without a GPU frames may still wait: stays until they are in, or Ctrl+C
+
+
+if __name__ == "__main__":
+    main()

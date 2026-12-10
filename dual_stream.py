@@ -105,6 +105,7 @@ def run(cam):  # The capture thread: one per camera, until close() sets cam["sto
     cap = cam["cap"]
     src = cam["pipeline"].get_by_name("src")
     shown_at = 0
+    frame_processor = cam.get("frame_processor")
     while not cam["stop"].is_set():
         readable, writable, failed = select.select([cap.fd], [], [], 0.2)  # Wait for a frame, 0.2 s at most
         if not readable:  # No frame yet: look at the stop flag again
@@ -113,10 +114,16 @@ def run(cam):  # The capture thread: one per camera, until close() sets cam["sto
         frame = shared.unpack(cap.buffers[index], cam["fmt"], cam["width"], cam["height"])
         cap.queue_buffer(index)  # Straight back to the driver: frame is a copy
         recorder = cam["recorder"]  # Read once: the Record button changes it while this loop runs
+        show = time.monotonic() - shown_at >= 1 / DISPLAY_FPS
+        process_frame = None
+        if frame_processor is not None and (show or recorder is not None):
+            process_frame = frame_processor()
         if recorder is not None:
-            recorder.add(frame, stamp)
-        if time.monotonic() - shown_at >= 1 / DISPLAY_FPS:
+            recorder.add(process_frame(frame) if process_frame is not None else frame, stamp)
+        if show:
             shown = camera.preview(frame, cam["step"])
+            if process_frame is not None:
+                shown = process_frame(shown)
             src.emit("push-buffer", Gst.Buffer.new_wrapped(shown.tobytes()))
             cam["shown"] = shown
             if recorder is not None:
