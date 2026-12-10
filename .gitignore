@@ -2,4 +2,11 @@
 __pycache__/
 *.pyc
 .DS_Store
-
+.camera-driver/
+raw8.pgm
+/capture_raw10.*
+fl_raw10.npy
+color_raw10.npy
+fl.png
+color.png
+.jetson-build/
