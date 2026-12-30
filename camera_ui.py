@@ -19,8 +19,13 @@ a recording.
 A click on a camera's video turns its view 90 degrees clockwise. Only the view: what Capture and Record save, and the
 .mp4, stay as the sensor delivers them. A recording's header notes the turn as view_rotation.
 
-Aligned view opens a second window: the FL picture laid over the colour one, half see-through, and six sliders that
-move it (align.py). Also only a view, not turned by the clicks above, and the sliders start over at every run.
+Aligned view opens a second window: the FL picture laid over the colour one, half see-through, and sliders that
+move it (align.py). With a calibration (calibrate.py makes ~/Desktop/PATH-captures/calibration.json, read each time
+the view opens) the FL picture is placed for the Distance slider's plane and the six other sliders fine-tune; without
+one, or at camera sizes it was not made for, only the six sliders place it and the note under the picture says why.
+Automatic distance moves the Distance slider by itself, a few times a second: to where the two pictures match best
+(align.find_distance()). It needs light that the FL camera sees; with too little to match it keeps the last distance.
+Also only a view, not turned by the clicks above, and the sliders start over at every run.
 
 Capture with light switches on the power supply's channels 2 and 3 (psu_control.py) with the volts and amps in the
 Light row, saves each camera's newest frame 1 s later, and switches everything off after 3 s. The supply is watched
@@ -57,6 +62,7 @@ except OSError as error:  # Not plugged in, or no permission: see psu_control.py
 
 CAPTURES = Path.home() / "Desktop" / "PATH-captures"
 LEAST_FREE = 10e9  # Recording stops by itself when the disk has fewer bytes free than this
+FOLLOW_SECONDS = 0.25  # Automatic distance looks for a new distance at most this often
 POWER_HINT = ""  # Added to the dropped-frames message when the Jetson is not in its fastest power mode
 if shared.IS_JETSON:
     power_mode = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True).stdout
@@ -232,7 +238,7 @@ def change_led(widget, name):  # Its box was ticked or one of its numbers change
 
 
 def add_aligned():
-    """The aligned view's own window, hidden until its button is pressed: the overlay, a note, the six sliders, Reset."""
+    """The aligned view's own window, hidden until its button is pressed: the overlay, a note, the sliders, Reset."""
     view = dual_stream.start_pictures()
     note = Gtk.Label(xalign=0)
     grid = Gtk.Grid(column_spacing=12)
@@ -246,30 +252,48 @@ def add_aligned():
         grid.attach(Gtk.Label(label=label, xalign=0), 0, line, 1, 1)  # Column, row, columns wide, rows high
         grid.attach(slider, 1, line, 1, 1)
         sliders[name] = slider
-    reset = Gtk.Button(label="Reset", halign=Gtk.Align.START)
+    reset = Gtk.Button(label="Reset")
+    auto = Gtk.CheckButton(label="Automatic distance")
+    buttons = Gtk.Box(spacing=12)
+    buttons.pack_start(reset, False, False, 0)
+    buttons.pack_start(auto, False, False, 0)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
     box.pack_start(dual_stream.video_widget(view), True, True, 0)
     box.pack_start(note, False, False, 0)
     box.pack_start(grid, False, False, 0)
-    box.pack_start(reset, False, False, 0)
+    box.pack_start(buttons, False, False, 0)
     box.show_all()  # Its window stays hidden
     aligned_window = Gtk.Window(title="PATH Imaging aligned view")
     aligned_window.set_default_size(900, 700)
     aligned_window.add(box)
     aligned.update(window=aligned_window, view=view, note=note, sliders=sliders,
-                   drawn=None)  # drawn: the two pictures and slider values of the overlay on show, see draw_aligned()
+                   calibration=None,  # align.load()'s, or None: see toggle_aligned()
+                   problem="",  # Why there is no calibration, for the note
+                   auto=auto,
+                   pair=None,  # What follow_distance() searches: align.find_distance()'s arguments, or None without a calibration
+                   stop=None,  # Set to end the follow_distance() that is running
+                   found="",  # What it said last, for the note
+                   drawn=None)  # drawn: the two pictures, slider values and calibration of the overlay on show, see draw_aligned()
     reset.connect("clicked", reset_aligned)
+    auto.connect("toggled", toggle_auto)
     aligned_window.connect("delete-event", close_aligned)
     align_button.connect("toggled", toggle_aligned)
 
 
 def toggle_aligned(button):
     if button.get_active():
+        try:  # Each time the view opens, so a new calibration needs no restart
+            aligned["calibration"] = align.load()
+            aligned["problem"] = "" if aligned["calibration"] else f"No calibration ({align.CALIBRATION}): sliders only"
+        except (OSError, ValueError, KeyError) as error:  # Not readable, or not a calibration file
+            aligned["calibration"] = None
+            aligned["problem"] = f"Calibration not read ({align.CALIBRATION}: {error!r}): sliders only"
         aligned["window"].show()
         aligned["view"]["pipeline"].set_state(Gst.State.PLAYING)  # Only once the video widget is on the screen
         aligned["drawn"] = None
         aligned["timer"] = GLib.timeout_add(1000 // dual_stream.DISPLAY_FPS, draw_aligned)
     else:
+        aligned["auto"].set_active(False)
         GLib.source_remove(aligned["timer"])
         aligned["window"].hide()
 
@@ -284,6 +308,44 @@ def reset_aligned(button):
         slider.set_value(align.SLIDERS[name][4])  # Its value at start
 
 
+def toggle_auto(button):
+    aligned["found"] = ""
+    if button.get_active():
+        aligned["stop"] = threading.Event()
+        threading.Thread(target=follow_distance, args=[aligned["stop"]], daemon=True).start()
+    else:
+        aligned["stop"].set()
+
+
+def follow_distance(stop):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
+    recent = []  # The last three distances found: their middle one is used, so one wrong one does not show
+    while not stop.wait(FOLLOW_SECONDS):
+        pair = aligned["pair"]  # Read once: draw_aligned() replaces it
+        if pair is None:
+            continue
+        try:
+            distance = align.find_distance(*pair)
+        except Exception as error:  # Said in the note: otherwise the last distance would go on looking like a live one
+            GLib.idle_add(use_distance, stop, None, f"AUTOMATIC DISTANCE STOPPED: {error}")
+            return
+        if distance is not None:
+            recent = recent[-2:] + [distance]
+            distance = sorted(recent)[len(recent) // 2]
+        GLib.idle_add(use_distance, stop, distance)
+
+
+def use_distance(stop, distance, problem=""):
+    if not stop.is_set():
+        if problem:
+            aligned["found"] = f"  ·  {problem}"
+        elif distance is None:
+            aligned["found"] = "  ·  TOO LITTLE TO MATCH: distance kept, not measured"
+        else:
+            aligned["found"] = f"  ·  automatic: {distance:.0f} mm"
+            aligned["sliders"]["distance"].set_value(distance)
+    return False  # Called through GLib.idle_add: once
+
+
 def draw_aligned():  # While the aligned view is open, as often as the live views get a picture
     colour = None
     fl = None
@@ -292,15 +354,34 @@ def draw_aligned():  # While the aligned view is open, as often as the live view
         fl = cams[tevs.NAME]["shown"]
     if colour is None or fl is None:
         aligned["note"].set_text("Needs both cameras streaming")
+        aligned["pair"] = None
         return True  # Keep being called
-    aligned["note"].set_text("")
+    calibration = aligned["calibration"]
+    note = aligned["problem"]
+    pixels = {}  # By camera name: where its preview's pixels lie in its frames, which the calibration is for
+    if calibration is not None:
+        sizes = {}
+        for name in (tevs.NAME, imx412.NAME):
+            cam = cams[name]
+            sizes[name] = (cam["width"], cam["height"])
+            pixels[name] = CAMERAS[name].preview_pixel(cam["step"])
+        problem = align.unusable(calibration, sizes)
+        if problem:
+            calibration = None
+            note = f"Calibration not used ({problem}): sliders only"
+        else:
+            note = f"Calibrated ({calibration['file']}, error {calibration['error']:.2f} px): Distance places, the other sliders fine-tune"
+    aligned["note"].set_text(note + aligned["found"])
+    aligned["pair"] = None if calibration is None else (colour, fl, calibration, pixels)
+    aligned["auto"].set_sensitive(calibration is not None)
+    aligned["sliders"]["distance"].set_sensitive(calibration is not None and not aligned["auto"].get_active())  # Greyed out: it does nothing without a calibration, and automatic moves it
     values = {}
     for name, slider in aligned["sliders"].items():
         values[name] = slider.get_value()
     drawn = aligned["drawn"]
-    if drawn is None or drawn[0] is not colour or drawn[1] is not fl or drawn[2] != values:  # Otherwise nothing new to show
-        dual_stream.show_picture(aligned["view"], align.overlay(colour, fl, values))
-        aligned["drawn"] = (colour, fl, values)
+    if drawn is None or drawn[0] is not colour or drawn[1] is not fl or drawn[2] != values or drawn[3] is not calibration:  # Otherwise nothing new to show
+        dual_stream.show_picture(aligned["view"], align.overlay(colour, fl, values, calibration, pixels))
+        aligned["drawn"] = (colour, fl, values, calibration)
     return True
 
 

@@ -7,7 +7,9 @@ and the Vision Components IMX412C (colour, CAM/DISP 1).
 | | |
 |---|---|
 | `camera_ui.py`, `dual_stream.py` | Live window for both cameras with size, frame rate, exposure, gain, capture and record |
-| `align.py` | The aligned view's picture: the FL picture laid over the colour one, moved by six sliders (`camera_ui.py`'s **Aligned view**) |
+| `align.py` | The aligned view's picture: the FL picture laid over the colour one, placed by a calibration and a distance, or by six sliders alone (`camera_ui.py`'s **Aligned view**) |
+| `calibrate.py` | Makes that calibration from checkerboard picture pairs taken with **Capture** |
+| `scripts/check_overlay.py` | Checks `calibrate.py` and the calibrated overlay on made-up pictures, without cameras |
 | `pwm.py` | The two LED drivers' PWM lines (Pi only): on/off, frequency and duty cycle each, set from the LED row in `camera_ui.py` |
 | `recording.py` | Lossless RAW10 video (`.j2ks`, JPEG 2000): records on the Jetson's GPU or, on the Pi, on the CPU (OpenJPH); reads recordings back; makes an `.mp4` to watch |
 | `cameras/` | Capture code. The file name says which camera it is for: `imx412.py` IMX412C only (with our `Camera` class), `tevs.py` TEVS only, `shared*.py` both. See `cameras/__init__.py` |
@@ -89,6 +91,40 @@ see-through, and six sliders that move the FL picture: X and Y offset, roll, pit
 slider last clicked by one step; **Reset** puts all six back. It is only a view: captures and recordings are not
 changed, the sliders start over at every run, and the two pictures it pairs can be a frame apart, since the cameras
 are not synchronised.
+
+Placed like that, the FL picture is stretched to the colour picture's shape, which the sliders cannot undo. With a
+calibration it is placed by the cameras' geometry instead. The line under the picture says which of the two is on.
+
+### Calibrated
+
+1. Lock focus and aperture, pick the camera sizes the view will run at, and take 15 to 20 checkerboard pairs with
+   **Capture**. Each time the whole board must be in both pictures, held still on a stand: tilted up to about 30°,
+   in every part of the FL picture, a little nearer and farther than the working distance.
+2. Light it with a halogen lamp and leave the LEDs off: through the FL camera's 825/22 nm filter the white and red
+   LEDs are almost black. Print the board on a laser printer (toner stays black in the near infrared, many inkjet
+   inks do not), on matte paper glued flat to something stiff, and measure a square with a caliper.
+3. Run `calibrate.py` with the board's inner corners and the square's side in mm:
+
+```bash
+uv run python calibrate.py --board 9x6 --square 7.0 '2027-01-15_*'   # 10 x 7 squares of 7.0 mm, that day's captures
+```
+
+It says for every pair whether the board was found in both pictures, lists each pair's error and marks the high
+ones, and writes `~/Desktop/PATH-captures/calibration.json`. If the error of the whole calibration is above 1 px it
+saves nothing and says which pair to leave out first (`--skip`). The top of `calibrate.py` has the details.
+
+The next time **Aligned view** opens it reads that file. **Distance mm** (450 at start) is how far the plane the two
+pictures are matched on is from the FL camera's centre of projection, which lies inside the lens: things on that
+plane line up, things nearer or farther are shifted sideways. The six other sliders then fine-tune. The calibration
+only holds for the camera sizes it was made at; at other sizes, or without the file, the view goes back to the six
+sliders alone and the Distance slider is greyed out. Redo it after any change to focus, a lens or the mount.
+
+**Automatic distance** moves the Distance slider by itself, about three times a second on the Jetson, to where the two
+pictures match best. It needs light the FL camera sees, such as a halogen lamp. When nothing matches clearly, a glow on
+black for example, it keeps the last distance and the line under the picture says TOO LITTLE TO MATCH. So in surgery
+it cannot work like this: there something else, such as a distance sensor, has to set the distance.
+
+`uv run python scripts/check_overlay.py` tests all of this on made-up pictures, without cameras (about a minute).
 
 ## Record
 

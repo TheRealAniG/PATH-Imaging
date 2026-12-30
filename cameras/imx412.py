@@ -67,6 +67,10 @@ def preview(frame, step):  # Live view: each sampled 2x2 RGGB block becomes one 
     return _balance(np.dstack((frame[1::s, 1::s], frame[::s, 1::s], frame[::s, ::s])))
 
 
+def preview_pixel(step):  # Where preview()'s pixels lie in the frame: (frame pixels from one to the next, the first one's centre). For align.py
+    return 2 * step, 0.5  # The middle of the first 2x2 block
+
+
 def picture(frame):  # For Capture's .png: the live view's picture at full size, every pixel demosaiced, 8-bit BGR
     import cv2
     return _balance(cv2.cvtColor(frame, cv2.COLOR_BayerBG2BGR))  # RGGB

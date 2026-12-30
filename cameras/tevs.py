@@ -42,6 +42,10 @@ def preview(frame, step):  # Live view: every step-th pixel, brightness stretche
     return shared.stretch(frame[::step, ::step].astype(np.float32), np.uint16)
 
 
+def preview_pixel(step):  # Where preview()'s pixels lie in the frame: (frame pixels from one to the next, the first one's centre). For align.py
+    return step, 0
+
+
 def picture(frame):  # For Capture's .png: the live view's picture at full size, brightness stretched, 16-bit grey
     return shared.stretch(frame.astype(np.float32), np.uint16)
 
