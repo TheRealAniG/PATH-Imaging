@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # Repo root, so `cameras`, `align` and `calibrate` import without installing
 import align  # noqa: E402
 import calibrate  # noqa: E402
-from cameras import CAMERAS, imx412, tevs  # noqa: E402
+from cameras import CAMERAS, imx412, shared, tevs  # noqa: E402
 
 FL, COLOUR = tevs.NAME, imx412.NAME
 TRUE = {  # The made-up cameras, in the form align.load() returns
@@ -288,6 +288,35 @@ if __name__ == "__main__":
         glow = np.exp(-((across - 900) / size) ** 2 - ((down - 500) / size) ** 2) * 100 + 20 + rng.normal(0, 5, (1080, 1920))
         glow = tevs.preview(np.clip(glow, 0, 1023).astype(np.uint16) << 6, 1)
         check(f"only a glow {size} pixels wide on black: automatic distance finds nothing", align.find_distance(seen[COLOUR], glow, TRUE, pixels) is None)
+    for twist in ((0, 0), (1.5, 6), (-3, -11)):  # The FL camera turned since the calibration: TRUE is how it is now
+        before = {**TRUE, "R": TRUE["R"] @ np.linalg.inv(np.linalg.inv(TRUE["R"]) @ align.twisted(TRUE, twist)["R"])}
+        found_twist = align.find_twist(seen[COLOUR], seen[FL], before, pixels)
+        said = found_twist and tuple(round(float(x), 1) for x in found_twist[0])
+        check(f"FL camera turned by {twist} degrees: find_twist() says {said}", said is not None and max(abs(a - b) for a, b in zip(said, twist)) < 0.5)
+    check("only a glow: find_twist() finds nothing", align.find_twist(seen[COLOUR], glow, TRUE, pixels) is None)
+    dim, average = np.full((108, 192), 3 << 6, np.uint16), None
+    dim[:, 96:] = 5 << 6
+    for _ in range(80):
+        average = shared.averaged(average, np.maximum(dim + (rng.normal(0, 3, dim.shape) * 64).astype(int), 0).astype(np.uint16))
+    check(f"averaged(): noise of 3 on a dim scene becomes {average[:, 96:].std() / 64:.2f}", average[:, 96:].std() / 64 < 0.7)
+    bright = np.full((108, 192), 200 << 6, np.uint16)
+    check("averaged(): a bright frame stands for itself at once", shared.averaged(average, bright) is bright)
+    size = (seen[COLOUR].shape[1], seen[COLOUR].shape[0])
+    across, down = np.meshgrid((np.arange(518) + 0.5) * size[0] / 518 - 0.5, (np.arange(392) + 0.5) * size[1] / 392 - 0.5)
+    looks = cv2.undistortPoints(np.stack([across, down], axis=-1).reshape(-1, 1, 2), align.preview_matrix(TRUE[COLOUR]["matrix"], pixels[COLOUR]), TRUE[COLOUR]["distortion"]).reshape(-1, 2)
+    normal = TRUE["R"][:, 2]  # Of the plane facing the FL camera, as the colour camera sees it
+    plane_depth = (1 / (np.column_stack([looks, np.ones(len(looks))]) @ normal)).reshape(392, 518).astype(np.float32)  # Any scale will do
+    for moved in ({}, {"x": 5, "roll": 10, "scale": 1.2}):
+        values = {**start, "distance": 420, **moved}
+        flat = align.placing(TRUE, pixels, size, (1920, 1080), values)
+        shaped = align.draping(TRUE, pixels, size, values, plane_depth)
+        there = cv2.erode((shaped[0] > -0.5).astype(np.uint8), np.ones((9, 9), np.uint8), borderValue=0) > 0  # Moved, the picture's edge comes into view: no depth beyond it
+        apart = max(np.abs(a - b)[there].max() for a, b in zip(flat, shaped))
+        check(f"a flat depth map lays the FL picture where the plane does{', with the other sliders moved' if moved else ''}: {apart:.2f} FL pixels apart at most, over {there.mean():.0%} of the picture",
+              apart < (3 if moved else 0.5) and there.mean() > 0.6)  # Moved: the sliders act before the lens distortion in one, after it in the other. 2.2 pixels here, 0.16 mm
+    automatic = align.find_distance(seen[COLOUR], seen[FL], TRUE, pixels, plane_depth)
+    check(f"board at 600 mm, with a flat depth map: automatic distance says {automatic and round(automatic, 1)}", automatic is not None and abs(automatic - 600) < 6)
+    check("only a glow, with a depth map: automatic distance finds nothing", align.find_distance(seen[COLOUR], glow, TRUE, pixels, plane_depth) is None)
     wrong_size = align.unusable(TRUE, {FL: (1280, 720), COLOUR: (4032, 3040)})
     check(f"another FL size is refused: {wrong_size}", wrong_size is not None and align.unusable(TRUE, {FL: (1920, 1080), COLOUR: (4032, 3040)}) is None)
     placed = dot_centres(align.overlay(np.zeros_like(shown[COLOUR]), shown[FL], start)[:, :, 0])

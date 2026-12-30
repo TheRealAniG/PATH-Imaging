@@ -8,6 +8,7 @@ and the Vision Components IMX412C (colour, CAM/DISP 1).
 |---|---|
 | `camera_ui.py`, `dual_stream.py` | Live window for both cameras with size, frame rate, exposure, gain, capture and record |
 | `align.py` | The aligned view's picture: the FL picture laid over the colour one, placed by a calibration and a distance, or by six sliders alone (`camera_ui.py`'s **Aligned view**) |
+| `depth.py`, `depth_server.py` | The colour picture's depth map from UniDepthV2 on the Jetson's GPU, for the aligned view's **Surface shape** |
 | `calibrate.py` | Makes that calibration from checkerboard picture pairs taken with **Capture** |
 | `scripts/check_overlay.py` | Checks `calibrate.py` and the calibrated overlay on made-up pictures, without cameras |
 | `pwm.py` | The two LED drivers' PWM lines (Pi only): on/off, frequency and duty cycle each, set from the LED row in `camera_ui.py` |
@@ -119,10 +120,26 @@ plane line up, things nearer or farther are shifted sideways. The six other slid
 only holds for the camera sizes it was made at; at other sizes, or without the file, the view goes back to the six
 sliders alone and the Distance slider is greyed out. Redo it after any change to focus, a lens or the mount.
 
-**Automatic distance** moves the Distance slider by itself, about three times a second on the Jetson, to where the two
-pictures match best. It needs light the FL camera sees, such as a halogen lamp. When nothing matches clearly, a glow on
-black for example, it keeps the last distance and the line under the picture says TOO LITTLE TO MATCH. So in surgery
-it cannot work like this: there something else, such as a distance sensor, has to set the distance.
+**Automatic distance** moves the Distance slider by itself, up to about three times a second on the Jetson, to where the
+two pictures match best. Both cameras must see the same things, so it needs light the FL camera sees, such as a halogen
+lamp; in dim light it averages the FL frames. When nothing matches clearly, a glow on black for example, it keeps the
+last distance and the line under the picture says TOO LITTLE TO MATCH.
+
+While it is on, it also looks every few seconds for a turn of the cameras against each other since the calibration (up
+and down by up to 6°, around by up to 14°) and corrects it; the line under the picture says by how much. A turn
+sideways looks almost the same as another distance, so it is not told apart from one.
+
+Tried on the prototype only **without** the 825/22 nm filter (2026-12-29), on the checkerboard. With the filter on and
+only dye glowing, the two pictures share nothing to match, so in surgery it does not work like this yet.
+
+**Surface shape (UniDepth)** lays the FL picture over the shape a neural network sees in the colour picture instead of
+over a flat plane; Distance still sets how far away its middle is. **Show depth** shows that shape. Jetson only, and it
+needs files that are not in this repo (the top of `depth.py` says which); without them the box is greyed out. UniDepth is
+licensed CC BY-NC 4.0: not for commercial use.
+
+The views start upright: both cameras are mounted upside down (`MOUNTED` in `cameras/imx412.py` and `cameras/tevs.py`).
+If `~/Desktop/PATH-captures/fl_flat.npy` exists, the FL live view and Capture's `.png` are divided by it, to take out the
+shadows of dirt near the sensor. Raw files are never changed by it. Delete it once the camera is cleaned.
 
 `uv run python scripts/check_overlay.py` tests all of this on made-up pictures, without cameras (about a minute).
 

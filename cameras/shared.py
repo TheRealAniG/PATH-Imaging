@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import subprocess
+import cv2
 import numpy as np
 from .shared_v4l2_capture import V4L2Capture
 
@@ -14,6 +15,8 @@ try:
 except OSError:
     IS_JETSON = False
 PI_CAPTURE_ENTITY = "rp1-cfe-csi2_ch0"  # Pi 5 capture node, same name for both cameras
+DIM_FRAMES = 24  # averaged(): how many frames count on a dark scene, about a second of them
+LIT = 40  # averaged(): from this middle brightness on (of 1023) one frame is enough
 COPY_THREADS = 4  # unpack() copies a frame in this many bands at once
 _copiers = ThreadPoolExecutor(2 * COPY_THREADS)  # Both cameras at once
 
@@ -129,3 +132,16 @@ def stretch(x, dtype):  # Preview brightness: 99.5th percentile to white, then g
     bright = max(np.percentile(x[::4, ::4], 99.5), 1)
     scaled = np.clip(x / bright, 0, 1) ** (1 / 2.2)
     return (scaled * np.iinfo(dtype).max).astype(dtype)
+
+
+def averaged(before, frame):
+    """The running average of a camera's frames, for looking at a dim scene: before is what the last call returned (None
+    at first), frame is value << 6 as everywhere. The darker the frame, the more frames count, up to about the last
+    DIM_FRAMES; a bright one stands for itself, so nothing lags. Starts over when the light changes."""
+    level = frame[::16, ::16].mean()
+    share = min(1, max(1 / DIM_FRAMES, level / (LIT << 6)))
+    if share == 1:
+        return frame
+    if before is None or before.dtype != np.float32 or before.shape != frame.shape or not 0.5 < (before[::16, ::16].mean() + 64) / (level + 64) < 2:
+        return frame.astype(np.float32)
+    return cv2.accumulateWeighted(frame, before, share)

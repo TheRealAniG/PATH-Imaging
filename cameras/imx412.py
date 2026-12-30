@@ -35,6 +35,7 @@ PIXEL_FORMAT = "RG10" if shared.IS_JETSON else "RG16"  # Receiver -> memory
 FULL_WIDTH, FULL_HEIGHT = 4032, 3040
 START = (FULL_WIDTH, FULL_HEIGHT, 24)  # Width, height, frames per second (None = fastest)
 MODES = dict.fromkeys(["640x480", "1280x960", "1920x1080", "3840x2160", "4032x3040"], [0, 60, 30, 24, 15, 10, 5])  # Sizes (centre crops) and the frame rates the UI offers; 0 = fastest
+MOUNTED = 180  # Degrees clockwise that turn this camera's picture upright, as the prototype holds it: 0 or 180, the same for both cameras
 BUFFERS = 4  # Driver buffers: a full frame is 25 MB
 EXPOSURE_US = 30000
 GAIN_RANGE = (1, 22, 0.1, "x") if shared.IS_JETSON else (0, 48, 0.1, "dB")  # Lowest, highest, step, unit

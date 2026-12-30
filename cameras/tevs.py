@@ -2,6 +2,8 @@
 
 RAW10 bypasses the sensor's ISP, the only place its auto exposure works, so exposure is manual.
 """
+from pathlib import Path
+
 import numpy as np
 
 from . import shared
@@ -14,6 +16,7 @@ PIXEL_FORMAT = "BA10" if shared.IS_JETSON else "GR16"  # Receiver -> memory
 START = (1920, 1080, 24)  # Width, height, frames per second
 _RATES = [60, 30, 24, 20, 15, 10, 5]
 MODES = {"640x480": _RATES, "1280x720": _RATES, "1920x1080": _RATES, "2560x1440": _RATES[1:], "3840x2160": _RATES[4:]}  # The driver's sizes and the frame rates each allows
+MOUNTED = 180  # Degrees clockwise that turn this camera's picture upright, as the prototype holds it: 0 or 180, the same for both cameras
 BUFFERS = 8  # Driver buffers: frames are 17 ms apart
 EXPOSURE_US = 4000
 GAIN_RANGE = (1, 64, 1, "x")  # Lowest, highest, step, unit
@@ -38,8 +41,19 @@ def gain_control(gain):  # (driver control, its value) for a gain in GAIN_RANGE'
     return "gain", round(gain)
 
 
-def preview(frame, step):  # Live view: every step-th pixel, brightness stretched, 16-bit grey
-    return shared.stretch(frame[::step, ::step].astype(np.float32), np.uint16)
+SHADOWS = Path.home() / "Desktop" / "PATH-captures" / "fl_flat.npy"  # What part of the light reaches each pixel, 1 = all: dirt near the sensor casts shadows
+_shadows = np.load(SHADOWS) if SHADOWS.exists() else None  # Read once, at start
+
+
+def cleaned(frame):  # As 32-bit floats, with the shadows of the dirt taken out if they were measured at this size
+    frame = frame.astype(np.float32)
+    if _shadows is not None and _shadows.shape == frame.shape:
+        frame /= _shadows
+    return frame
+
+
+def preview(frame, step):  # Live view: every step-th pixel, shadows taken out, brightness stretched, 16-bit grey
+    return shared.stretch(cleaned(frame)[::step, ::step], np.uint16)
 
 
 def preview_pixel(step):  # Where preview()'s pixels lie in the frame: (frame pixels from one to the next, the first one's centre). For align.py
@@ -47,7 +61,7 @@ def preview_pixel(step):  # Where preview()'s pixels lie in the frame: (frame pi
 
 
 def picture(frame):  # For Capture's .png: the live view's picture at full size, brightness stretched, 16-bit grey
-    return shared.stretch(frame.astype(np.float32), np.uint16)
+    return shared.stretch(cleaned(frame), np.uint16)
 
 
 def to_image(frame):  # For cv2.imwrite, values unchanged. Mono: nothing to do

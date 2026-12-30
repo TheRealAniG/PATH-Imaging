@@ -83,6 +83,8 @@ def start(name, width, height, fps, sink="autovideosink sync=false", exposure=No
         "last": None,  # The newest frame. Each frame is a new array, never changed: Capture and Record keep them
         "counted": 0,  # For measured_fps(): the frame count and the time at its last call
         "counted_at": None,
+        "averaging": False,  # True: run() keeps "average", see shared.averaged(). camera_ui.py's Automatic distance wants it
+        "average": None,
         "recorder": None,  # camera_ui.py's Record button puts a Recorder here, and run() gives it every frame
     }
     cam["thread"] = threading.Thread(target=run, args=[cam])  # The capture thread, which play() starts
@@ -122,6 +124,8 @@ def run(cam):  # The capture thread: one per camera, until close() sets cam["sto
             if recorder is not None:
                 recorder.show(shown, stamp)  # The .mp4 beside the recording gets what the window gets
             shown_at = time.monotonic()
+        if cam["averaging"]:
+            cam["average"] = shared.averaged(cam["average"], frame)
         cam["last"] = frame
         cam["frames"] += 1
 

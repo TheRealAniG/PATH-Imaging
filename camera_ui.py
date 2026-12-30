@@ -24,7 +24,11 @@ move it (align.py). With a calibration (calibrate.py makes ~/Desktop/PATH-captur
 the view opens) the FL picture is placed for the Distance slider's plane and the six other sliders fine-tune; without
 one, or at camera sizes it was not made for, only the six sliders place it and the note under the picture says why.
 Automatic distance moves the Distance slider by itself, a few times a second: to where the two pictures match best
-(align.find_distance()). It needs light that the FL camera sees; with too little to match it keeps the last distance.
+(align.find_distance()). It needs a little light that the FL camera sees, and averages its frames when there is not much;
+with too little to match it keeps the last distance. It also follows the cameras when they turn against each other in
+their mounts (align.find_twist()).
+Surface shape lays the FL picture over the shape a neural network sees in the colour picture (depth.py) instead of a
+flat plane, with its middle at the Distance slider's value. Show depth shows that shape instead of the overlay.
 Also only a view, not turned by the clicks above, and the sliders start over at every run.
 
 Capture with light switches on the power supply's channels 2 and 3 (psu_control.py) with the volts and amps in the
@@ -45,11 +49,13 @@ import time
 
 import cv2
 import gi
+import numpy as np
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gst, Gtk, Pango
 
 import align
 from cameras import CAMERAS, imx412, shared, tevs
+import depth
 import dual_stream
 import pwm
 import recording
@@ -63,6 +69,9 @@ except OSError as error:  # Not plugged in, or no permission: see psu_control.py
 CAPTURES = Path.home() / "Desktop" / "PATH-captures"
 LEAST_FREE = 10e9  # Recording stops by itself when the disk has fewer bytes free than this
 FOLLOW_SECONDS = 0.25  # Automatic distance looks for a new distance at most this often
+TWIST_SECONDS = 4  # and for a twist between the cameras this often
+SAME_TWIST = 0.6  # Degrees: two looks in a row must agree this well before a twist is used
+SHAPE_SECONDS = 0.1  # Surface shape starts a new picture at most this often: the GPU also compresses recordings
 POWER_HINT = ""  # Added to the dropped-frames message when the Jetson is not in its fastest power mode
 if shared.IS_JETSON:
     power_mode = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True).stdout
@@ -72,6 +81,7 @@ if shared.IS_JETSON:
 cams = {}  # By camera name: the cameras that are streaming, each the cam that dual_stream.start() returned
 columns = {}  # By camera name: its widgets, see add_column()
 leds = {}  # By LED name: its widgets, see add_led()
+helpers = []  # The aligned view's background threads, each with the Event that ends it: see start_helper()
 aligned = {}  # The aligned view's parts, see add_aligned()
 light = {}  # The Light row's boxes by name ("V2", "A2", "V3", "A3"), see add_light()
 making = {}  # After Record stops, until its frames are compressed and its .mp4s made: see stop_recording()
@@ -143,7 +153,7 @@ def add_column(name):
     row.pack_start(box, True, True, 0)  # Before the camera starts: outside the window the video opens one of its own
 
     columns[name] = {"sizes": sizes, "rates": rates, "slot": slot, "info": info, "exposure": exposure, "gain": gain,
-                     "rotation": 0}  # Degrees clockwise the view is turned: kept here so a restart keeps it
+                     "rotation": camera.MOUNTED}  # Degrees clockwise the view is turned: kept here so a restart keeps it
     sizes.connect("changed", pick_size, name)  # GTK then calls pick_size(sizes, name)
     rates.connect("changed", pick_rate, name)
     clicks.connect("button-press-event", rotate, name)
@@ -241,6 +251,7 @@ def add_aligned():
     """The aligned view's own window, hidden until its button is pressed: the overlay, a note, the sliders, Reset."""
     view = dual_stream.start_pictures()
     note = Gtk.Label(xalign=0)
+    note.set_line_wrap(True)
     grid = Gtk.Grid(column_spacing=12)
     sliders = {}  # By slider name
     for line, name in enumerate(align.SLIDERS):
@@ -257,6 +268,10 @@ def add_aligned():
     buttons = Gtk.Box(spacing=12)
     buttons.pack_start(reset, False, False, 0)
     buttons.pack_start(auto, False, False, 0)
+    shape = Gtk.CheckButton(label="Surface shape (UniDepth)")
+    buttons.pack_start(shape, False, False, 0)
+    show_depth = Gtk.CheckButton(label="Show depth")
+    buttons.pack_start(show_depth, False, False, 0)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
     box.pack_start(dual_stream.video_widget(view), True, True, 0)
     box.pack_start(note, False, False, 0)
@@ -268,14 +283,23 @@ def add_aligned():
     aligned_window.add(box)
     aligned.update(window=aligned_window, view=view, note=note, sliders=sliders,
                    calibration=None,  # align.load()'s, or None: see toggle_aligned()
+                   turned=None,  # The calibration with the twist found since, or the calibration itself
+                   twist=(0, 0),  # As align.twisted() takes it
                    problem="",  # Why there is no calibration, for the note
                    auto=auto,
-                   pair=None,  # What follow_distance() searches: align.find_distance()'s arguments, or None without a calibration
+                   shape=shape,
+                   show_depth=show_depth,  # Ticked: the colour picture and its depth map instead of the overlay
+                   depth=None,  # follow_shape()'s newest depth map, or None: then the surface is a plane
+                   shape_stop=None,  # Set to end the follow_shape() that is running
+                   shape_note="",  # What it said last, for the note
+                   pair=None,  # What the background threads work on: align.find_distance()'s arguments, or None without a calibration
                    stop=None,  # Set to end the follow_distance() that is running
                    found="",  # What it said last, for the note
-                   drawn=None)  # drawn: the two pictures, slider values and calibration of the overlay on show, see draw_aligned()
+                   drawn=None)  # drawn: the two pictures, slider values, calibration and depth map of the overlay on show, see draw_aligned()
     reset.connect("clicked", reset_aligned)
     auto.connect("toggled", toggle_auto)
+    shape.connect("toggled", toggle_shape)
+    shape.set_tooltip_text(depth.unavailable())
     aligned_window.connect("delete-event", close_aligned)
     align_button.connect("toggled", toggle_aligned)
 
@@ -288,12 +312,15 @@ def toggle_aligned(button):
         except (OSError, ValueError, KeyError) as error:  # Not readable, or not a calibration file
             aligned["calibration"] = None
             aligned["problem"] = f"Calibration not read ({align.CALIBRATION}: {error!r}): sliders only"
+        aligned["turned"] = aligned["calibration"]
+        aligned["twist"] = (0, 0)
         aligned["window"].show()
         aligned["view"]["pipeline"].set_state(Gst.State.PLAYING)  # Only once the video widget is on the screen
         aligned["drawn"] = None
         aligned["timer"] = GLib.timeout_add(1000 // dual_stream.DISPLAY_FPS, draw_aligned)
     else:
         aligned["auto"].set_active(False)
+        aligned["shape"].set_active(False)
         GLib.source_remove(aligned["timer"])
         aligned["window"].hide()
 
@@ -308,23 +335,52 @@ def reset_aligned(button):
         slider.set_value(align.SLIDERS[name][4])  # Its value at start
 
 
+def start_helper(work, stop):
+    helper = threading.Thread(target=work, args=[stop])
+    helper.start()
+    helpers[:] = [each for each in helpers if each[0].is_alive()] + [(helper, stop)]
+
+
+def stop_helpers():  # As the program ends: Python must not end while they work, or it hangs with the cameras still taken
+    for helper, stop in helpers:
+        stop.set()
+    for helper, stop in helpers:
+        helper.join()
+
+
 def toggle_auto(button):
     aligned["found"] = ""
     if button.get_active():
         aligned["stop"] = threading.Event()
-        threading.Thread(target=follow_distance, args=[aligned["stop"]], daemon=True).start()
+        start_helper(follow_distance, aligned["stop"])
     else:
         aligned["stop"].set()
 
 
 def follow_distance(stop):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
     recent = []  # The last three distances found: their middle one is used, so one wrong one does not show
+    seen_twist = None  # The last look's, used once the next one agrees
+    looked = 0
     while not stop.wait(FOLLOW_SECONDS):
         pair = aligned["pair"]  # Read once: draw_aligned() replaces it
         if pair is None:
             continue
         try:
-            distance = align.find_distance(*pair)
+            colour, fl, calibration, pixels, surface = pair
+            average = cams[tevs.NAME]["average"] if tevs.NAME in cams else None
+            if average is not None:
+                fl = tevs.preview(average, cams[tevs.NAME]["step"])
+            if time.monotonic() - looked > TWIST_SECONDS and aligned["calibration"] is not None:
+                looked = time.monotonic()
+                found = align.find_twist(colour, fl, aligned["calibration"], pixels)
+                twist = found[0] if found else None
+                if twist and seen_twist and max(abs(a - b) for a, b in zip(twist, seen_twist)) < SAME_TWIST:
+                    twist = tuple((a + b) / 2 for a, b in zip(twist, seen_twist))
+                    if max(abs(a - b) for a, b in zip(twist, aligned["twist"])) > 0.15:  # Otherwise it only trembles
+                        GLib.idle_add(use_twist, stop, twist)
+                        recent = []
+                seen_twist = twist
+            distance = align.find_distance(colour, fl, calibration, pixels, surface)
         except Exception as error:  # Said in the note: otherwise the last distance would go on looking like a live one
             GLib.idle_add(use_distance, stop, None, f"AUTOMATIC DISTANCE STOPPED: {error}")
             return
@@ -332,6 +388,13 @@ def follow_distance(stop):  # In a background thread, which may not touch GTK: i
             recent = recent[-2:] + [distance]
             distance = sorted(recent)[len(recent) // 2]
         GLib.idle_add(use_distance, stop, distance)
+
+
+def use_twist(stop, twist):
+    if not stop.is_set() and aligned["calibration"] is not None:
+        aligned["twist"] = twist
+        aligned["turned"] = align.twisted(aligned["calibration"], twist)
+    return False  # Called through GLib.idle_add: once
 
 
 def use_distance(stop, distance, problem=""):
@@ -346,6 +409,52 @@ def use_distance(stop, distance, problem=""):
     return False  # Called through GLib.idle_add: once
 
 
+def toggle_shape(button):
+    aligned["depth"] = None
+    aligned["shape_note"] = ""
+    if button.get_active():
+        aligned["shape_note"] = "  ·  starting UniDepth ..."
+        aligned["shape_stop"] = threading.Event()
+        start_helper(follow_shape, aligned["shape_stop"])
+    else:
+        aligned["shape_stop"].set()
+
+
+def follow_shape(stop):  # In a background thread, which may not touch GTK: idle_add has the main thread do it
+    surface = made_for = shape = None
+    times = []  # When the last pictures were done, to say how many a second
+    try:
+        while not stop.wait(SHAPE_SECONDS if not times else max(0, times[-1] + SHAPE_SECONDS - time.monotonic())):
+            pair = aligned["pair"]  # Read once: draw_aligned() replaces it
+            if pair is None:
+                times = []
+                continue
+            colour, calibration = pair[0], pair[2]
+            if made_for is not calibration[imx412.NAME]:  # The first picture, or a new calibration
+                if surface:
+                    surface.close()
+                size = (colour.shape[1], colour.shape[0])
+                surface = depth.Depth(align.preview_matrix(calibration[imx412.NAME]["matrix"], pair[3][imx412.NAME]), size, imx412.MOUNTED == 180)
+                made_for = calibration[imx412.NAME]
+            metres = surface.ask(colour)
+            shape = depth.steadied(shape, metres)
+            times = times[-10:] + [time.monotonic()]
+            rate = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0
+            GLib.idle_add(use_shape, stop, shape, f"  ·  shape: {rate:.1f} a second (its own distance, not used: {np.median(metres) * 1000:.0f} mm)")
+    except Exception as error:  # Said in the note, and back to a plane: otherwise an old shape would stay in use
+        GLib.idle_add(use_shape, stop, None, f"  ·  SURFACE SHAPE STOPPED, using a plane: {error}")
+    finally:
+        if surface:
+            surface.close()
+
+
+def use_shape(stop, shape, note):
+    if not stop.is_set():
+        aligned["depth"] = shape
+        aligned["shape_note"] = note
+    return False  # Called through GLib.idle_add: once
+
+
 def draw_aligned():  # While the aligned view is open, as often as the live views get a picture
     colour = None
     fl = None
@@ -356,8 +465,9 @@ def draw_aligned():  # While the aligned view is open, as often as the live view
         aligned["note"].set_text("Needs both cameras streaming")
         aligned["pair"] = None
         return True  # Keep being called
-    calibration = aligned["calibration"]
+    calibration = aligned["turned"]
     note = aligned["problem"]
+    cams[tevs.NAME]["averaging"] = aligned["auto"].get_active()
     pixels = {}  # By camera name: where its preview's pixels lie in its frames, which the calibration is for
     if calibration is not None:
         sizes = {}
@@ -371,17 +481,32 @@ def draw_aligned():  # While the aligned view is open, as often as the live view
             note = f"Calibration not used ({problem}): sliders only"
         else:
             note = f"Calibrated ({calibration['file']}, error {calibration['error']:.2f} px): Distance places, the other sliders fine-tune"
-    aligned["note"].set_text(note + aligned["found"])
-    aligned["pair"] = None if calibration is None else (colour, fl, calibration, pixels)
+            if aligned["twist"] != (0, 0):
+                note += f"  ·  cameras turned since: {aligned['twist'][1]:+.1f}° around, {aligned['twist'][0]:+.1f}° up/down, corrected"
+    aligned["note"].set_text(note + aligned["found"] + aligned["shape_note"])
+    surface = aligned["depth"] if calibration is not None else None
+    aligned["pair"] = None if calibration is None else (colour, fl, calibration, pixels, surface)
     aligned["auto"].set_sensitive(calibration is not None)
+    aligned["shape"].set_sensitive(calibration is not None and depth.unavailable() is None)
     aligned["sliders"]["distance"].set_sensitive(calibration is not None and not aligned["auto"].get_active())  # Greyed out: it does nothing without a calibration, and automatic moves it
     values = {}
     for name, slider in aligned["sliders"].items():
         values[name] = slider.get_value()
+    aligned["show_depth"].set_sensitive(surface is not None)
+    if surface is not None and aligned["show_depth"].get_active():
+        if imx412.MOUNTED == 180:
+            colour, surface = cv2.rotate(colour, cv2.ROTATE_180), cv2.rotate(surface, cv2.ROTATE_180)
+        dual_stream.show_picture(aligned["view"], align.depth_picture(colour, surface, values["distance"]))
+        aligned["drawn"] = None
+        return True
     drawn = aligned["drawn"]
-    if drawn is None or drawn[0] is not colour or drawn[1] is not fl or drawn[2] != values or drawn[3] is not calibration:  # Otherwise nothing new to show
-        dual_stream.show_picture(aligned["view"], align.overlay(colour, fl, values, calibration, pixels))
-        aligned["drawn"] = (colour, fl, values, calibration)
+    if drawn is None or drawn[0] is not colour or drawn[1] is not fl or drawn[2] != values or drawn[3] is not calibration or drawn[4] is not surface:  # Otherwise nothing new to show
+        if imx412.MOUNTED == 180:
+            shown = cv2.rotate(align.overlay(colour, fl, align.upside_down(values), calibration, pixels, surface), cv2.ROTATE_180)
+        else:
+            shown = align.overlay(colour, fl, values, calibration, pixels, surface)
+        dual_stream.show_picture(aligned["view"], shown)
+        aligned["drawn"] = (colour, fl, values, calibration, surface)
     return True
 
 
@@ -714,6 +839,7 @@ set_light_usable(False, "checking the power supply ...")
 GLib.idle_add(start_psu)  # Once the window is drawn: the check takes a moment
 Gtk.main()
 
+stop_helpers()
 stop_recording()  # Before the cameras close, so both recordings end at the same moment
 for cam in cams.values():
     dual_stream.close(cam)
