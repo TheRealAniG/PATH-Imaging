@@ -41,7 +41,7 @@ import time
 import cv2
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gst, Gtk
+from gi.repository import GLib, Gst, Gtk, Pango
 
 import align
 from cameras import CAMERAS, imx412, shared, tevs
@@ -71,7 +71,8 @@ light = {}  # The Light row's boxes by name ("V2", "A2", "V3", "A3"), see add_li
 making = {}  # After Record stops, until its frames are compressed and its .mp4s made: see stop_recording()
 
 window = Gtk.Window(title="PATH Imaging cameras")
-window.set_default_size(1400, 640)
+window.set_default_size(1200, 680)  # When it is not maximized
+window.maximize()  # Fits any screen; the Jetson's is 1280 x 800
 page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
 row = Gtk.Box(spacing=12, homogeneous=True)  # One column per camera, see add_column()
 led_row = Gtk.Box(spacing=6)  # Under the cameras: see add_led()
@@ -88,11 +89,15 @@ bar.pack_start(capture_button, False, False, 0)
 bar.pack_start(light_button, False, False, 0)
 bar.pack_start(record_button, False, False, 0)
 bar.pack_start(align_button, False, False, 0)
-bar.pack_start(status, False, False, 0)
+for label in (light_note, status):  # Long texts go on over the next line: on one line they made the window wider than the screen
+    label.set_xalign(0)
+    label.set_line_wrap(True)
+    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)  # Paths have no spaces
 page.pack_start(row, True, True, 0)
 # page.pack_start(led_row, False, False, 0)  # PWM LED row hidden for now: see the commented lines at the end
 page.pack_start(light_row, False, False, 0)
 page.pack_start(bar, False, False, 0)
+page.pack_start(status, False, False, 0)
 window.add(page)
 
 
@@ -117,16 +122,18 @@ def add_column(name):
     gain = Gtk.SpinButton.new_with_range(low, high, step)
     info = Gtk.Label(xalign=0)
 
-    controls = Gtk.Box(spacing=6)
-    widgets = [Gtk.Label(label="Size"), sizes, Gtk.Label(label="Frame rate"), rates,
-               Gtk.Label(label="Exposure µs"), exposure, Gtk.Label(label=f"Gain {unit}"), gain]
-    for widget in widgets:
-        controls.pack_start(widget, False, False, 0)
+    controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)  # Two lines: on one the window got wider than the screen
+    for widgets in ([Gtk.Label(label="Size"), sizes, Gtk.Label(label="Frame rate"), rates],
+                    [Gtk.Label(label="Exposure µs"), exposure, Gtk.Label(label=f"Gain {unit}"), gain]):
+        line = Gtk.Box(spacing=6)
+        for widget in widgets:
+            line.pack_start(widget, False, False, 0)
+        controls.pack_start(line, False, False, 0)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
     box.pack_start(title, False, False, 0)
     box.pack_start(clicks, True, True, 0)  # The video gets the spare room
     box.pack_start(controls, False, False, 0)
-    box.pack_start(info, False, False, 0)  # On its own line: beside the controls the window got wider than the screen
+    box.pack_start(info, False, False, 0)
     row.pack_start(box, True, True, 0)  # Before the camera starts: outside the window the video opens one of its own
 
     columns[name] = {"sizes": sizes, "rates": rates, "slot": slot, "info": info, "exposure": exposure, "gain": gain,
@@ -247,7 +254,7 @@ def add_aligned():
     box.pack_start(reset, False, False, 0)
     box.show_all()  # Its window stays hidden
     aligned_window = Gtk.Window(title="PATH Imaging aligned view")
-    aligned_window.set_default_size(900, 820)
+    aligned_window.set_default_size(900, 700)
     aligned_window.add(box)
     aligned.update(window=aligned_window, view=view, note=note, sliders=sliders,
                    drawn=None)  # drawn: the two pictures and slider values of the overlay on show, see draw_aligned()
@@ -362,7 +369,7 @@ def add_light():
         amps.set_margin_end(18)  # A gap before the next channel
         light[f"V{channel}"] = volts
         light[f"A{channel}"] = amps
-    light_row.pack_start(light_note, False, False, 0)
+    light_row.pack_start(light_note, True, True, 0)
 
 
 def set_light_usable(usable, note=""):  # The Light row and its button: greyed out while the supply is busy or missing
